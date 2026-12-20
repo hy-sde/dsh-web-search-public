@@ -84,6 +84,7 @@ type ProviderOverrides = Partial<{
   maxEngineBackoffMs: number
   relaxPositiveConstraints: boolean
   maxConcurrentPerEngine: number
+  snippetMaxChars: number
 }>
 
 function provider(engines: PublicEngine[], overrides: ProviderOverrides = {}): PublicSearchProvider {
@@ -263,6 +264,62 @@ describe('PublicSearchProvider', () => {
       ],
       truncated: false,
     })
+  })
+
+  it('truncates long snippets to snippetMaxChars including the ellipsis', async () => {
+    const long = 'x'.repeat(500)
+    const subject = provider([
+      stubEngine('startpage', {
+        sources: [{ url: 'https://a.test/1', title: 'A', snippet: long }],
+      }).engine,
+    ], { snippetMaxChars: 20 })
+    const result = await subject.search({ query: 'q' })
+    expect(result.sources[0]?.snippet).toBe(`${'x'.repeat(19)}…`)
+    expect(result.sources[0]?.snippet).toHaveLength(20)
+  })
+
+  it('keeps short snippets intact and disables truncation with snippetMaxChars: 0', async () => {
+    const long = 'y'.repeat(400)
+    const shortSubject = provider([
+      stubEngine('startpage', {
+        sources: [
+          { url: 'https://a.test/1', title: 'A', snippet: 'short snippet' },
+          { url: 'https://a.test/2', title: 'B' },
+        ],
+      }).engine,
+    ], { snippetMaxChars: 50 })
+    const shortResult = await shortSubject.search({ query: 'q' })
+    expect(shortResult.sources).toEqual([
+      { url: 'https://a.test/1', title: 'A', snippet: 'short snippet' },
+      { url: 'https://a.test/2', title: 'B' },
+    ])
+
+    const unlimitedSubject = provider([
+      stubEngine('startpage', {
+        sources: [{ url: 'https://a.test/3', title: 'C', snippet: long }],
+      }).engine,
+    ], { snippetMaxChars: 0 })
+    const unlimitedResult = await unlimitedSubject.search({ query: 'q' })
+    expect(unlimitedResult.sources[0]?.snippet).toBe(long)
+  })
+
+  it('uses the default snippet cap and never splits a surrogate pair', async () => {
+    const long = 'z'.repeat(400)
+    const defaultSubject = provider([
+      stubEngine('startpage', {
+        sources: [{ url: 'https://a.test/1', title: 'A', snippet: long }],
+      }).engine,
+    ])
+    const defaultResult = await defaultSubject.search({ query: 'q' })
+    expect(defaultResult.sources[0]?.snippet).toBe(`${'z'.repeat(299)}…`)
+
+    const emojiSubject = provider([
+      stubEngine('startpage', {
+        sources: [{ url: 'https://a.test/2', title: 'B', snippet: `${'a'.repeat(18)}😀tail` }],
+      }).engine,
+    ], { snippetMaxChars: 20 })
+    const emojiResult = await emojiSubject.search({ query: 'q' })
+    expect(emojiResult.sources[0]?.snippet).toBe(`${'a'.repeat(18)}…`)
   })
 
   it('reports individual engine failures alongside surviving results', async () => {
@@ -1137,6 +1194,7 @@ describe('plugin boot', () => {
       maxEngineBackoffMs: number
       relaxPositiveConstraints: boolean
       maxConcurrentPerEngine: number
+      snippetMaxChars: number
     }
     const state: LiveState = {
       engines: ['duckduckgo'],
@@ -1151,6 +1209,7 @@ describe('plugin boot', () => {
       maxEngineBackoffMs: 0,
       relaxPositiveConstraints: false,
       maxConcurrentPerEngine: 1,
+      snippetMaxChars: 300,
     }
     const config: publicPlugin.Config = {
       engines: { get: () => state.engines },
@@ -1165,6 +1224,7 @@ describe('plugin boot', () => {
       maxEngineBackoffMs: { get: () => state.maxEngineBackoffMs },
       relaxPositiveConstraints: { get: () => state.relaxPositiveConstraints },
       maxConcurrentPerEngine: { get: () => state.maxConcurrentPerEngine },
+      snippetMaxChars: { get: () => state.snippetMaxChars },
     }
     const calls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
@@ -1314,6 +1374,26 @@ describe('plugin boot', () => {
     } finally {
       await strictFiber.dispose()
     }
+  })
+
+  it('plumbs snippetMaxChars through the plugin config and rejects invalid values', async () => {
+    vi.stubGlobal('fetch', routerFixture())
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const fiber = await ctx.plugin(publicPlugin, {
+      engines: ['startpage'],
+      softDeadlineMs: 50,
+      hardDeadlineMs: 500,
+      maxRetries: 0,
+      snippetMaxChars: 10,
+    })
+    try {
+      const result = await ctx.web.search({ query: 'example' })
+      expect(result.sources[0]?.snippet).toBe('First des…')
+    } finally {
+      await fiber.dispose()
+    }
+    expect(() => publicPlugin.Config({ snippetMaxChars: -1 })).toThrow()
   })
 
   it('resolves the browser bridge when the browser service mounts after the provider', async () => {

@@ -28,6 +28,7 @@ import {
   DEFAULT_MAX_ENGINE_BACKOFF_MS,
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_DELAY_MS,
+  DEFAULT_SNIPPET_MAX_CHARS,
   HARD_DEADLINE_MS,
   PUBLIC_PROVIDER_ID,
   PublicSearchProvider,
@@ -49,6 +50,7 @@ export {
   DEFAULT_MAX_ENGINE_BACKOFF_MS,
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_DELAY_MS,
+  DEFAULT_SNIPPET_MAX_CHARS,
   HARD_DEADLINE_MS,
   SOFT_DEADLINE_MS,
 } from './provider.ts'
@@ -128,6 +130,12 @@ export interface Config {
    * aggregate hard deadline. Default: 1; 0 disables the limiter.
    */
   readonly maxConcurrentPerEngine: Volatile<number>
+  /**
+   * Maximum length (characters, including the trailing `…`) of each returned
+   * source snippet. Longer snippets are cut without splitting a surrogate pair.
+   * Default: 300; 0 disables truncation.
+   */
+  readonly snippetMaxChars: Volatile<number>
 }
 
 export const Config = z.object({
@@ -143,6 +151,7 @@ export const Config = z.object({
   maxEngineBackoffMs: z.number().step(1).min(0).default(DEFAULT_MAX_ENGINE_BACKOFF_MS).volatile(),
   relaxPositiveConstraints: z.boolean().default(false).volatile(),
   maxConcurrentPerEngine: z.number().step(1).min(0).default(1).volatile(),
+  snippetMaxChars: z.number().step(1).min(0).default(DEFAULT_SNIPPET_MAX_CHARS).volatile(),
 })
 
 /** Configured timeout and deadlines must be positive integers; hard must not precede soft. */
@@ -220,6 +229,7 @@ interface ResolvedConfig {
   maxEngineBackoffMs: number
   relaxPositiveConstraints: boolean
   maxConcurrentPerEngine: number
+  snippetMaxChars: number
 }
 
 /** Read and validate the current value of every volatile config reference. */
@@ -242,6 +252,7 @@ function readConfig(config: Config): ResolvedConfig {
   const maxEngineBackoffMs = config.maxEngineBackoffMs.get()
   const relaxPositiveConstraints = config.relaxPositiveConstraints.get()
   const maxConcurrentPerEngine = config.maxConcurrentPerEngine.get()
+  const snippetMaxChars = config.snippetMaxChars.get()
   assertPositiveInteger('timeoutMs', timeoutMs)
   assertPositiveInteger('softDeadlineMs', softDeadlineMs)
   assertPositiveInteger('hardDeadlineMs', hardDeadlineMs)
@@ -251,6 +262,7 @@ function readConfig(config: Config): ResolvedConfig {
   assertNonNegativeInteger('engineBackoffMs', engineBackoffMs)
   assertNonNegativeInteger('maxEngineBackoffMs', maxEngineBackoffMs)
   assertNonNegativeInteger('maxConcurrentPerEngine', maxConcurrentPerEngine)
+  assertNonNegativeInteger('snippetMaxChars', snippetMaxChars)
   if (hardDeadlineMs < softDeadlineMs) {
     throw new Error('web-search-public: hardDeadlineMs must be >= softDeadlineMs')
   }
@@ -270,6 +282,7 @@ function readConfig(config: Config): ResolvedConfig {
     maxEngineBackoffMs,
     relaxPositiveConstraints,
     maxConcurrentPerEngine,
+    snippetMaxChars,
   }
 }
 
@@ -288,6 +301,7 @@ function buildProvider(ctx: Context, config: Config): PublicSearchProvider {
     maxEngineBackoffMs: values.maxEngineBackoffMs,
     relaxPositiveConstraints: values.relaxPositiveConstraints,
     maxConcurrentPerEngine: values.maxConcurrentPerEngine,
+    snippetMaxChars: values.snippetMaxChars,
   })
 }
 

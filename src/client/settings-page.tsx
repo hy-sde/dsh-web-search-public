@@ -20,6 +20,7 @@ export interface WebSearchConfig {
   maxEngineBackoffMs: number
   relaxPositiveConstraints: boolean
   maxConcurrentPerEngine: number
+  snippetMaxChars: number
 }
 
 /** One settings path edit accepted by `ConfigForm.mutate`. */
@@ -72,6 +73,7 @@ type NumericKey =
   | 'engineBackoffMs'
   | 'maxEngineBackoffMs'
   | 'maxConcurrentPerEngine'
+  | 'snippetMaxChars'
 
 interface NumericSpec {
   readonly key: NumericKey
@@ -140,7 +142,16 @@ const RETRY_FIELDS: readonly NumericSpec[] = [
   },
 ]
 
-const ALL_NUMERIC_FIELDS: readonly NumericSpec[] = [...DEADLINE_FIELDS, ...RETRY_FIELDS]
+const OUTPUT_FIELDS: readonly NumericSpec[] = [
+  {
+    key: 'snippetMaxChars',
+    label: 'Max snippet characters',
+    hint: 'Cap each returned source snippet (including the trailing ellipsis) to save model tokens. 0 disables truncation.',
+    min: 0,
+  },
+]
+
+const ALL_NUMERIC_FIELDS: readonly NumericSpec[] = [...DEADLINE_FIELDS, ...RETRY_FIELDS, ...OUTPUT_FIELDS]
 
 const FIELD_KEYS: readonly (keyof WebSearchConfig)[] = [
   'engines',
@@ -155,6 +166,7 @@ const FIELD_KEYS: readonly (keyof WebSearchConfig)[] = [
   'maxEngineBackoffMs',
   'relaxPositiveConstraints',
   'maxConcurrentPerEngine',
+  'snippetMaxChars',
 ]
 
 interface Draft {
@@ -170,6 +182,7 @@ interface Draft {
   engineBackoffMs: string
   maxEngineBackoffMs: string
   maxConcurrentPerEngine: string
+  snippetMaxChars: string
 }
 
 interface Validation {
@@ -191,6 +204,7 @@ function toDraft(value: WebSearchConfig): Draft {
     engineBackoffMs: String(value.engineBackoffMs),
     maxEngineBackoffMs: String(value.maxEngineBackoffMs),
     maxConcurrentPerEngine: String(value.maxConcurrentPerEngine),
+    snippetMaxChars: String(value.snippetMaxChars),
   }
 }
 
@@ -244,6 +258,7 @@ function validate(draft: Draft): Validation {
       engineBackoffMs: numbers.engineBackoffMs,
       maxEngineBackoffMs: numbers.maxEngineBackoffMs,
       maxConcurrentPerEngine: numbers.maxConcurrentPerEngine,
+      snippetMaxChars: numbers.snippetMaxChars,
     },
   }
 }
@@ -574,6 +589,13 @@ export function WebSearchSettingsPage({ form }: WebSearchSettingsPageProps) {
         <h3 id={`${baseId}-retries`}>Retries and circuit breaker</h3>
         <div className="dsh-wsp-fields">
           {RETRY_FIELDS.map(renderNumericField)}
+        </div>
+      </section>
+
+      <section className="dsh-wsp-card" aria-labelledby={`${baseId}-output`}>
+        <h3 id={`${baseId}-output`}>Result output</h3>
+        <div className="dsh-wsp-fields">
+          {OUTPUT_FIELDS.map(renderNumericField)}
         </div>
       </section>
 

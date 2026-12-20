@@ -109,6 +109,13 @@ export const DEFAULT_ENGINE_BACKOFF_MS = 300_000
 /** Cap for the doubled per-engine circuit-breaker window. Default: 1 hour. */
 export const DEFAULT_MAX_ENGINE_BACKOFF_MS = 3_600_000
 
+/**
+ * Default maximum length (characters, including the trailing `…`) of one
+ * returned source snippet. Long scraped snippets otherwise reach the model
+ * verbatim because `dsh-tool-web` caps only `summary`, not `snippet`.
+ */
+export const DEFAULT_SNIPPET_MAX_CHARS = 300
+
 /** Resolved provider options (the plugin's `apply` supplies config defaults). */
 export interface PublicSearchProviderOptions {
   /**
@@ -158,6 +165,12 @@ export interface PublicSearchProviderOptions {
    * deadline. Default: 1. 0 disables the limiter.
    */
   readonly maxConcurrentPerEngine?: number
+  /**
+   * Maximum length (characters, including the trailing `…`) of each returned
+   * source snippet. Longer snippets are cut without splitting a surrogate pair.
+   * Default: {@link DEFAULT_SNIPPET_MAX_CHARS}. 0 disables truncation.
+   */
+  readonly snippetMaxChars?: number
 }
 
 /**
@@ -287,6 +300,15 @@ export function mergeSources(merged: Map<string, MergedSource>, sources: readonl
   }
 }
 
+/** Cut a snippet to `maxChars` characters (ellipsis included) without splitting a surrogate pair. */
+function truncateSnippet(snippet: string, maxChars: number): string {
+  if (maxChars <= 0 || snippet.length <= maxChars) return snippet
+  let cut = maxChars - 1
+  const last = snippet.charCodeAt(cut - 1)
+  if (last >= 0xD800 && last <= 0xDBFF) cut -= 1
+  return `${snippet.slice(0, cut)}…`
+}
+
 /**
  * Resolve the full consensus list, then enforce observable query constraints.
  * The web seam remains the sole owner of `maxResults` truncation.
@@ -294,7 +316,7 @@ export function mergeSources(merged: Map<string, MergedSource>, sources: readonl
 function toResult(
   merged: Map<string, MergedSource>,
   query: StructuredQuery,
-  options: { relaxPositive: boolean; engineOutcomes: readonly string[] },
+  options: { relaxPositive: boolean; engineOutcomes: readonly string[]; snippetMaxChars: number },
 ): WebSearchResult {
   const ranked = [...merged.values()]
     .sort((a, b) => b.engines - a.engines || a.bestRank - b.bestRank || a.order - b.order)
@@ -313,8 +335,13 @@ function toResult(
       ? `no engine returned results (${detail})`
       : `search coverage was degraded (${detail})`)
   }
+  const sources = options.snippetMaxChars > 0
+    ? filtered.sources.map(source => source.snippet === undefined
+      ? source
+      : { ...source, snippet: truncateSnippet(source.snippet, options.snippetMaxChars) })
+    : filtered.sources
   return {
-    sources: filtered.sources,
+    sources,
     truncated: false,
     ...(notices.length > 0 ? { notices } : {}),
   }
@@ -372,6 +399,8 @@ export class PublicSearchProvider implements WebSearchProvider {
   private readonly relaxPositive: boolean
   /** Resolved per-engine concurrency cap (see {@link PublicSearchProviderOptions.maxConcurrentPerEngine}). */
   private readonly maxConcurrentPerEngine: number
+  /** Resolved per-source snippet cap (see {@link PublicSearchProviderOptions.snippetMaxChars}). */
+  private readonly snippetMaxChars: number
   /** Epoch ms of the last all-engines-down failure; 0 = none yet. */
   private lastAllFailureAt = 0
   /** Aggregate message of that last failure, surfaced by fast-fails. */
@@ -410,6 +439,7 @@ export class PublicSearchProvider implements WebSearchProvider {
     this.maxEngineBackoffMs = options.maxEngineBackoffMs ?? DEFAULT_MAX_ENGINE_BACKOFF_MS
     this.relaxPositive = options.relaxPositiveConstraints ?? false
     this.maxConcurrentPerEngine = options.maxConcurrentPerEngine ?? 1
+    this.snippetMaxChars = options.snippetMaxChars ?? DEFAULT_SNIPPET_MAX_CHARS
   }
 
   /** Credential-free: usable whenever at least one engine is configured. */
@@ -697,7 +727,11 @@ export class PublicSearchProvider implements WebSearchProvider {
       throw new AllFailedError(failures, skipped, hardFailed, softFailed, tripCounter.count)
     }
     const engineOutcomes = [...failures, ...skipped]
-    return toResult(merged, request.parsedQuery, { relaxPositive: this.relaxPositive, engineOutcomes })
+    return toResult(merged, request.parsedQuery, {
+      relaxPositive: this.relaxPositive,
+      engineOutcomes,
+      snippetMaxChars: this.snippetMaxChars,
+    })
   }
 
   /** Whether an engine's circuit breaker is open right now. */
