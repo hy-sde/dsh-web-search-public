@@ -1,8 +1,6 @@
-<!-- MIRROR-NOTE:START -->
 > [!NOTE]
-> 📦 This plugin lives in the [**dsh-plugins**](https://github.com/hy-sde/dsh-plugins) monorepo — file issues & pull requests there.
+> 📦 This plugin is developed in the standalone [**hy-sde/dsh-web-search-public**](https://github.com/hy-sde/dsh-web-search-public) repository — file issues & pull requests there.
 > npm: [`@hy-sde-org/dsh-web-search-public`](https://www.npmjs.com/package/@hy-sde-org/dsh-web-search-public)
-<!-- MIRROR-NOTE:END -->
 
 ![dsh-web-search-public overview](docs/web-search-public-intro.png)
 
