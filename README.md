@@ -4,6 +4,8 @@
 > npm: [`@hy-sde-org/dsh-web-search-public`](https://www.npmjs.com/package/@hy-sde-org/dsh-web-search-public)
 <!-- MIRROR-NOTE:END -->
 
+![dsh-web-search-public overview](docs/web-search-public-intro.png)
+
 # dsh-web-search-public — credential-free web search for DeepSeek Harness
 
 A zero-API-key web search provider for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
@@ -40,13 +42,13 @@ never pin a search to the tool budget.
 ## Prerequisites
 
 - Node.js 22.19 or newer with npm and pnpm on `PATH`;
-- DeepSeek Harness `0.3.0-rc.1` including the standard `dsh` CLI;
+- DeepSeek Harness `0.3.0-rc.4` including the standard `dsh` CLI;
 - no API keys.
 
 Install the Harness CLI and pnpm before continuing:
 
 ```bash
-npm install --global @deepseek-ai/dsh@0.3.0-rc.1 pnpm
+npm install --global @deepseek-ai/dsh@0.3.0-rc.4 pnpm
 dsh --version
 ```
 
@@ -141,7 +143,7 @@ row intact.
    ```
 
    On harnesses that ship a bundled `web-search-public` row, that row is disabled. DSH
-   `0.3.0-rc.1` ships `web-search-deepseek` and `web-deepseek-api` instead, so the plugin's no-op
+   `0.3.0-rc.4` ships `web-search-deepseek` and `web-deepseek-api` instead, so the plugin's no-op
    disable entry can log `patch: entry "web-search-public" not found`; that warning is harmless.
 
 2. **Provider selection.** Open **Plugins** → **Built-in plugin settings** → **Web search and
@@ -260,7 +262,7 @@ arbitrary URLs is decided by the profile's fetch provider and `tool-web` row.
   positive dimension that would erase every result to be relaxed with a notice.
 - A seam caller may pass `recency: day|week|month|year`; this maps to Startpage `with_date`,
   DuckDuckGo `df`, Google `tbs`, and Mojeek `since`. Ecosia ignores recency rather than
-  changing topic or ranking mode. The published `dsh-tool-web@0.3.0-rc.1` does not expose a
+  changing topic or ranking mode. The published `dsh-tool-web@0.3.0-rc.4` does not expose a
   model-facing recency parameter; use `after:`/`before:` operators on that release.
 - Each admitted engine attempt uses the smaller of `timeoutMs` and its remaining aggregate
   budget. A concurrency slot remains occupied until the raw engine operation settles, even
@@ -388,11 +390,11 @@ same `WEB_PROVIDER_ERROR` with `public search engines are rate limited (…); re
 | Component | Supported contract |
 | --- | --- |
 | Node.js | 22.19 or newer |
-| DeepSeek Harness | `0.3.0-rc.1` (`@deepseek-ai/dsh-web ^0.3.0-rc.1`, `@deepseek-ai/cordis ~4.2.0`) |
+| DeepSeek Harness | `0.3.0-rc.4` (`@deepseek-ai/dsh-web ^0.3.0-rc.4`, `@deepseek-ai/cordis ~4.2.1`) |
 | Seam | `ctx.web` `WebSearchProvider` (no API key, no fetch provider) |
 
 The provider implements only `WebSearchProvider`; `@deepseek-ai/dsh-tool-web` owns the
-model-facing tool. The published `dsh-tool-web@0.3.0-rc.1` forwards query and result count but
+model-facing tool. The published `dsh-tool-web@0.3.0-rc.4` forwards query and result count but
 does not forward `recency` or render `WebSearchResult.notices`. Programmatic `ctx.web` callers
 still receive both fields. Harness builds whose tool supports these fields expose them to the
 model without a plugin change.
