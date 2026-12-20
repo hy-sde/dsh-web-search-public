@@ -304,14 +304,14 @@ describe('PublicSearchProvider', () => {
   })
 
   it('uses the default snippet cap and never splits a surrogate pair', async () => {
-    const long = 'z'.repeat(400)
+    const long = 'z'.repeat(700)
     const defaultSubject = provider([
       stubEngine('startpage', {
         sources: [{ url: 'https://a.test/1', title: 'A', snippet: long }],
       }).engine,
     ])
     const defaultResult = await defaultSubject.search({ query: 'q' })
-    expect(defaultResult.sources[0]?.snippet).toBe(`${'z'.repeat(299)}…`)
+    expect(defaultResult.sources[0]?.snippet).toBe(`${'z'.repeat(499)}…`)
 
     const emojiSubject = provider([
       stubEngine('startpage', {
@@ -1209,7 +1209,7 @@ describe('plugin boot', () => {
       maxEngineBackoffMs: 0,
       relaxPositiveConstraints: false,
       maxConcurrentPerEngine: 1,
-      snippetMaxChars: 300,
+      snippetMaxChars: 500,
     }
     const config: publicPlugin.Config = {
       engines: { get: () => state.engines },

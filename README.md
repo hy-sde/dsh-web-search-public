@@ -244,7 +244,7 @@ arbitrary URLs is decided by the profile's fetch provider and `tool-web` row.
   per engine even when one engine's answer contains several URL variants of the same page —
   then best rank, then engine order. The most informative snippet wins; the earlier engine’s
   title/URL win equal-rank ties. Each returned snippet is capped to `snippetMaxChars` (default
-  300, ellipsis included) after query filtering. The provider returns the full merged list; the
+  500, ellipsis included) after query filtering. The provider returns the full merged list; the
   web seam caps it to the request's `maxResults` and sets `truncated` itself.
 - Queries are parsed once before retries. Classic operators — quoted phrases, negation, `OR`,
   `site:`, `inurl:`, `intitle:`, `intext:`, `filetype:`, `after:`/`before:`, and
@@ -323,7 +323,7 @@ All options are optional; constants fill the defaults. Configure via the plugin 
 | `maxEngineBackoffMs` | `3600000` | cap for the doubled per-engine circuit-breaker window (ms). |
 | `relaxPositiveConstraints` | `false` | whether a positive constraint (`site:`, `intitle:`, …) that would erase every result is relaxed with a notice instead of returning `[]`. `false` keeps positive filters strict — an over-narrow filter returns an empty result naming the filter — while explicit negative filters (`-site:…`) are never relaxed either way. |
 | `maxConcurrentPerEngine` | `1` | cap on simultaneously in-flight operations **per engine across all overlapping searches**. Queued work neither contacts the engine nor consumes its per-engine timeout, queue waits respect caller aborts, and a queue wait that would outlive the aggregate hard deadline is denied without a network request. `0` disables the cap. |
-| `snippetMaxChars` | `300` | maximum length (characters, including the trailing `…`) of each returned source snippet; longer snippets are cut without splitting a surrogate pair. `dsh-tool-web` caps `summary` but not `snippet`, so this bounds prompt tokens. `0` disables truncation. |
+| `snippetMaxChars` | `500` | maximum length (characters, including the trailing `…`) of each returned source snippet; longer snippets are cut without splitting a surrogate pair. `dsh-tool-web` caps `summary` but not `snippet`, so this bounds prompt tokens. `0` disables truncation. |
 | `userAgent` | browser-shaped constant | User-Agent sent to the engines (deliberately not the product UA) |
 
 ```yaml
@@ -341,7 +341,7 @@ All options are optional; constants fill the defaults. Configure via the plugin 
     maxEngineBackoffMs: 3600000
     relaxPositiveConstraints: false
     maxConcurrentPerEngine: 1
-    snippetMaxChars: 300
+    snippetMaxChars: 500
 ```
 
 `PublicEngineId` values are the exported engine ids; any id outside the known set is dropped

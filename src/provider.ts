@@ -114,7 +114,7 @@ export const DEFAULT_MAX_ENGINE_BACKOFF_MS = 3_600_000
  * returned source snippet. Long scraped snippets otherwise reach the model
  * verbatim because `dsh-tool-web` caps only `summary`, not `snippet`.
  */
-export const DEFAULT_SNIPPET_MAX_CHARS = 300
+export const DEFAULT_SNIPPET_MAX_CHARS = 500
 
 /** Resolved provider options (the plugin's `apply` supplies config defaults). */
 export interface PublicSearchProviderOptions {

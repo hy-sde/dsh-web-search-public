@@ -133,7 +133,7 @@ export interface Config {
   /**
    * Maximum length (characters, including the trailing `…`) of each returned
    * source snippet. Longer snippets are cut without splitting a surrogate pair.
-   * Default: 300; 0 disables truncation.
+   * Default: 500; 0 disables truncation.
    */
   readonly snippetMaxChars: Volatile<number>
 }
