@@ -392,7 +392,7 @@ const STYLES = `
 .dsh-wsp-button-primary {
   border-color: transparent;
   background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-link, #3b6cd4));
-  color: var(--dsw-alias-label-on-color, #fff);
+  color: var(--dsw-alias-label-primary-foreground, #fff);
 }
 @media (hover: hover) {
   .dsh-wsp-button:hover:not(:disabled) {
