@@ -12,7 +12,7 @@ import { EngineSearchFailure } from '../types.ts'
 import { formatScraperQuery, GOOGLE_QUERY_SYNTAX, type PublicSearchRequest } from '../query.ts'
 import { browserFetch, type LoadedHtmlPage, type PageScraper } from './browser-page.ts'
 import { challengePageInput, classifyChallengeResponse, describeChallenge, type ChallengeVerdict } from './challenge.ts'
-import { acceptSearchPage, anchors, dedupeSources, elementText, elementsByClass, isUsableUrl, stripNoise } from './html.ts'
+import { acceptSearchPage, anchors, dedupeSources, elementText, elementsByClass, isUsableUrl, scanTags, stripNoise } from './html.ts'
 
 const SEARCH_URL = 'https://www.ecosia.org/search'
 const ECOSIA_HOME_URL = 'https://www.ecosia.org/'
@@ -73,19 +73,65 @@ export class EcosiaEngine implements PublicEngine {
   }
 }
 
+function isEcosiaHost(href: string): boolean {
+  try {
+    const host = new URL(href).hostname
+    return host === 'ecosia.org' || host.endsWith('.ecosia.org')
+  } catch {
+    return false
+  }
+}
+
+function resolveEcosiaUrl(href: string | undefined): string | undefined {
+  if (href === undefined || !isUsableUrl(href) || isEcosiaHost(href)) return undefined
+  return href
+}
+
+/** Current Ecosia markup: `<article data-test-id="organic-result">` cards. */
+function parseEcosiaOrganic(html: string, limit: number): WebSearchSource[] {
+  const articles = scanTags(html, (tag, attrs) => tag === 'article' && attrs['data-test-id'] === 'organic-result')
+  const sources: WebSearchSource[] = []
+  for (let i = 0; i < articles.length && sources.length < limit; i += 1) {
+    const article = articles[i]
+    if (article === undefined) continue
+    const region = html.slice(article.end, articles[i + 1]?.start ?? html.length)
+    const titleTag = scanTags(region, (_tag, attrs) => attrs['data-test-id'] === 'result-title').at(0)
+    if (titleTag === undefined) continue
+    const link = anchors(region).filter(anchor => anchor.start <= titleTag.start).at(-1)
+    const url = resolveEcosiaUrl(link?.href ?? titleTag.attrs.href)
+    if (url === undefined) continue
+    const title = elementText(region, titleTag) ?? link?.text ?? ''
+    if (title.length === 0) continue
+    const descriptionTag = scanTags(region, (_tag, attrs) => attrs['data-test-id'] === 'web-result-description').at(0)
+      ?? scanTags(region, (_tag, attrs) => attrs['data-test-id'] === 'result-description').at(0)
+    const snippet = descriptionTag === undefined ? undefined : elementText(region, descriptionTag)
+    sources.push({
+      url,
+      ...(title.length > 0 ? { title } : {}),
+      ...(snippet !== undefined && snippet.length > 0 ? { snippet } : {}),
+    })
+  }
+  return sources
+}
+
 /** Parse Ecosia's server-rendered result page. Exported for contract tests. */
 export function parseEcosia(html: string, limit: number): WebSearchSource[] {
   const doc = stripNoise(html)
-  // Every result__a anchor is a WINDOW BOUNDARY even when its href is
-  // unusable, so a rejected card's snippet cannot bleed into the previous
-  // result's window.
+  const organic = parseEcosiaOrganic(doc, limit)
+  if (organic.length > 0) return dedupeSources(organic)
+
+  // Legacy/Bing-style markup: every result__a anchor is a WINDOW BOUNDARY even
+  // when its href is unusable, so a rejected card's snippet cannot bleed into
+  // the previous result's window.
   const candidates = anchors(doc)
     .filter(anchor => /(?:^|\s)result__a(?:$|\s)/.test(anchor.attrs.class ?? ''))
   const snippetTags = elementsByClass(doc, 'result__quote')
   const sources: WebSearchSource[] = []
   for (let i = 0; i < candidates.length && sources.length < limit; i += 1) {
     const link = candidates[i]
-    if (link === undefined || !isUsableUrl(link.href)) continue
+    if (link === undefined) continue
+    const url = resolveEcosiaUrl(link.href)
+    if (url === undefined) continue
     // Pair each link with the snippet tag that follows it and precedes the
     // next result link — pairing the two lists by position mis-attributes
     // snippets whenever any result lacks one.
@@ -93,7 +139,7 @@ export function parseEcosia(html: string, limit: number): WebSearchSource[] {
     const snippetTag = snippetTags.find(tag => tag.start >= link.start && tag.start < windowEnd)
     const snippet = snippetTag === undefined ? undefined : elementText(doc, snippetTag)
     sources.push({
-      url: link.href,
+      url,
       ...(link.text.length > 0 ? { title: link.text } : {}),
       ...(snippet !== undefined && snippet.length > 0 ? { snippet } : {}),
     })

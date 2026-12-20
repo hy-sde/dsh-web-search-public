@@ -7,7 +7,7 @@ import type { WebSearchSource } from '@deepseek-ai/dsh-web'
 import { EngineSearchFailure, type PublicEngine, type PublicEngineId } from '../types.ts'
 import { DUCKDUCKGO_QUERY_SYNTAX, formatScraperQuery, parseSearchQuery, type PublicSearchRequest } from '../query.ts'
 import { challengePageInput, classifyChallengeResponse, describeChallenge } from './challenge.ts'
-import { acceptSearchPage, anchors, cleanText, elementText, elementsByClass, isUsableUrl, stripNoise } from './html.ts'
+import { acceptSearchPage, anchors, cleanText, elementText, elementsByClass, isUsableUrl, scanTags, stripNoise } from './html.ts'
 import { fetchHtml, isOkStatus } from './http.ts'
 
 const HTML_ENDPOINT = 'https://html.duckduckgo.com/html/'
@@ -69,25 +69,68 @@ export class DuckDuckGoEngine implements PublicEngine {
       kl: localeToKl(parsedQuery.lang) ?? 'us-en',
     })
     if (request.recency !== undefined) form.set('df', RECENCY_TO_DF[request.recency])
-    const page = await fetchHtml({
-      url: HTML_ENDPOINT,
-      method: 'POST',
-      body: form.toString(),
-      userAgent: this.userAgent,
-      signal,
-    })
-    const sources = parseDuckDuckGo(page.html, Number.POSITIVE_INFINITY)
-    if (sources.length === 0) {
-      const verdict = classifyChallengeResponse(challengePageInput(page))
-      if (verdict !== undefined) {
-        throw new EngineSearchFailure('challenge', `duckduckgo answered with a bot challenge page (${describeChallenge(verdict)})`)
+    // Matches a real no-JS form submission; DDG's continuation POST carries it too.
+    form.set('b', '')
+
+    // The provider returns the full merged list; the web seam owns maxResults
+    // truncation. Paginate only past the default page (10) up to the 20-result
+    // ceiling oh-my-pi uses, so a small maxResults still enriches consensus.
+    const target = Math.min(Math.max(request.maxResults ?? 10, 10), 20)
+    const sources: WebSearchSource[] = []
+    const seen = new Set<string>()
+    let nextForm: URLSearchParams | undefined = form
+    let lastHtml = ''
+
+    while (nextForm !== undefined && sources.length < target) {
+      const page = await fetchHtml({
+        url: HTML_ENDPOINT,
+        method: 'POST',
+        body: nextForm.toString(),
+        userAgent: this.userAgent,
+        signal,
+      })
+      lastHtml = page.html
+      const parsed = parseDuckDuckGo(page.html, Number.POSITIVE_INFINITY)
+      if (parsed.length === 0) {
+        const verdict = classifyChallengeResponse(challengePageInput(page))
+        if (verdict !== undefined) {
+          throw new EngineSearchFailure('challenge', `duckduckgo answered with a bot challenge page (${describeChallenge(verdict)})`)
+        }
       }
+      if (!isOkStatus(page.status)) {
+        throw new EngineSearchFailure('http', `HTTP ${page.status}`, page.status)
+      }
+      const before = sources.length
+      for (const source of parsed) {
+        if (seen.has(source.url)) continue
+        seen.add(source.url)
+        sources.push(source)
+        if (sources.length >= target) break
+      }
+      if (sources.length === before) break
+      nextForm = sources.length < target ? parseContinuationForm(page.html) : undefined
     }
-    if (!isOkStatus(page.status)) {
-      throw new EngineSearchFailure('http', `HTTP ${page.status}`, page.status)
-    }
-    return acceptSearchPage(this.id, page.html, sources)
+    return acceptSearchPage(this.id, lastHtml, sources)
   }
+}
+
+/**
+ * Extract the hidden fields from DuckDuckGo's next-page form.
+ * Attribute order varies across responses, so each input tag is parsed
+ * independently instead of matching one fixed HTML layout.
+ */
+export function parseContinuationForm(html: string): URLSearchParams | undefined {
+  const doc = stripNoise(html)
+  for (const formMatch of doc.matchAll(/<form\b[^>]*>([\s\S]*?)<\/form>/gi)) {
+    const form = new URLSearchParams()
+    const inner = formMatch[1] ?? ''
+    for (const input of scanTags(inner, tag => tag === 'input')) {
+      const { name, value } = input.attrs
+      if (name !== undefined && name !== '' && value !== undefined) form.append(name, value)
+    }
+    if (form.has('s') && form.has('vqd')) return form
+  }
+  return undefined
 }
 
 /** Unwrap DuckDuckGo's `uddg` redirect parameter; other http(s) hrefs pass through. */
@@ -128,9 +171,8 @@ function parseDuckDuckGoRow(slice: string): WebSearchSource | undefined {
   const title = cleanText(titleAnchor.text)
   const snippetTag = elementsByClass(slice, 'result__snippet').find(tag => tag.tag === 'a' || tag.tag === 'div')
   const snippet = snippetTag === undefined ? undefined : elementText(slice, snippetTag)
-  const dateTag = elementsByClass(slice, 'result__timestamp').at(0)
-  const date = dateTag === undefined ? undefined : elementText(slice, dateTag)
-  const iso = date === undefined ? undefined : /^\d{4}-\d{2}-\d{2}/.exec(date.trim())?.[0]
+  const date = extractPublishedDate(slice)
+  const iso = date === undefined ? undefined : /^\d{4}-\d{2}-\d{2}/.exec(date)?.[0]
 
   return {
     url,
@@ -138,4 +180,24 @@ function parseDuckDuckGoRow(slice: string): WebSearchSource | undefined {
     ...(snippet !== undefined && snippet.length > 0 ? { snippet } : {}),
     ...(iso !== undefined ? { publishedAt: iso } : {}),
   }
+}
+
+/**
+ * Lift a result row's publication timestamp from DDG markup. Recent HTML
+ * renders it as a bare `<span>&nbsp; &nbsp; 2026-07-30T20:19:00.0000000</span>`
+ * inside `result__extras__url`; the legacy `result__timestamp` class is kept
+ * as a fallback. The scan is restricted to the metadata container so a
+ * date-shaped value in a snippet is never attributed as publication metadata.
+ */
+function extractPublishedDate(slice: string): string | undefined {
+  const extras = /<div\b[^>]*\bclass="[^"]*\bresult__extras__url\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(slice)?.[1]
+  if (extras !== undefined) {
+    for (const span of scanTags(extras, tag => tag === 'span')) {
+      const text = elementText(extras, span)
+      if (text !== undefined && /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}|$)/.test(text)) return text
+    }
+  }
+  const dateTag = elementsByClass(slice, 'result__timestamp').at(0)
+  const legacy = dateTag === undefined ? undefined : elementText(slice, dateTag)
+  return legacy !== undefined && /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}|$)/.test(legacy) ? legacy : undefined
 }

@@ -324,7 +324,7 @@ All options are optional; constants fill the defaults. Configure via the plugin 
 | `relaxPositiveConstraints` | `false` | whether a positive constraint (`site:`, `intitle:`, …) that would erase every result is relaxed with a notice instead of returning `[]`. `false` keeps positive filters strict — an over-narrow filter returns an empty result naming the filter — while explicit negative filters (`-site:…`) are never relaxed either way. |
 | `maxConcurrentPerEngine` | `1` | cap on simultaneously in-flight operations **per engine across all overlapping searches**. Queued work neither contacts the engine nor consumes its per-engine timeout, queue waits respect caller aborts, and a queue wait that would outlive the aggregate hard deadline is denied without a network request. `0` disables the cap. |
 | `snippetMaxChars` | `500` | maximum length (characters, including the trailing `…`) of each returned source snippet; longer snippets are cut without splitting a surrogate pair. `dsh-tool-web` caps `summary` but not `snippet`, so this bounds prompt tokens. `0` disables truncation. |
-| `userAgent` | browser-shaped constant | User-Agent sent to the engines (deliberately not the product UA) |
+| `userAgent` | current stable Chrome major (derived from the four-week release cadence) | User-Agent sent to the engines (deliberately not the product UA) |
 
 ```yaml
 - id: web-search-public-npm

@@ -9,7 +9,7 @@ import type { WebSearchSource } from '@deepseek-ai/dsh-web'
 import { EngineSearchFailure, type PublicEngine, type PublicEngineId } from '../types.ts'
 import { formatScraperQuery, GOOGLE_QUERY_SYNTAX, type PublicSearchRequest } from '../query.ts'
 import { challengePageInput, classifyChallengeResponse, describeChallenge } from './challenge.ts'
-import { acceptSearchPage, anchors, elementText, elementsByClass, isUsableUrl, scanTags, stripNoise } from './html.ts'
+import { acceptSearchPage, anchors, cleanText, elementText, elementsByClass, isUsableUrl, scanTags, stripNoise } from './html.ts'
 import { fetchHtml, isOkStatus } from './http.ts'
 
 const HOME_URL = 'https://www.startpage.com/'
@@ -24,24 +24,40 @@ export class StartpageEngine implements PublicEngine {
   constructor(private readonly userAgent: string) {}
 
   async search(request: PublicSearchRequest, signal?: AbortSignal): Promise<WebSearchSource[]> {
-    const home = await fetchHtml({ url: HOME_URL, userAgent: this.userAgent, signal })
-    if (!isOkStatus(home.status)) {
-      throw new EngineSearchFailure('http', `HTTP ${home.status}`, home.status)
+    const query = formatScraperQuery(request.query, request.parsedQuery)
+    const withDate = request.recency === undefined ? undefined : RECENCY_TO_WITH_DATE[request.recency]
+    // Best effort: any failure on the homepage handshake (network, non-OK,
+    // challenge shell, markup drift) falls back to a direct GET search.
+    let hidden: Record<string, string> = {}
+    try {
+      const home = await fetchHtml({ url: HOME_URL, userAgent: this.userAgent, signal })
+      if (isOkStatus(home.status)) hidden = collectHiddenInputs(home.html)
+    } catch (error) {
+      if (signal?.aborted) throw error
     }
-    const hidden = collectHiddenInputs(home.html)
-    const form = new URLSearchParams({
-      ...hidden,
-      query: formatScraperQuery(request.query, request.parsedQuery),
-      lang: 'english',
-    })
-    if (request.recency !== undefined) form.set('with_date', RECENCY_TO_WITH_DATE[request.recency])
-    const page = await fetchHtml({
-      url: SEARCH_URL,
-      method: 'POST',
-      body: form.toString(),
-      userAgent: this.userAgent,
-      signal,
-    })
+
+    let page
+    if (hidden.sc !== undefined) {
+      const form = new URLSearchParams({
+        ...hidden,
+        query,
+        lang: 'english',
+      })
+      if (withDate !== undefined) form.set('with_date', withDate)
+      page = await fetchHtml({
+        url: SEARCH_URL,
+        method: 'POST',
+        body: form.toString(),
+        userAgent: this.userAgent,
+        signal,
+      })
+    } else {
+      const url = new URL(SEARCH_URL)
+      url.searchParams.set('query', query)
+      url.searchParams.set('lang', 'english')
+      if (withDate !== undefined) url.searchParams.set('with_date', withDate)
+      page = await fetchHtml({ url: url.href, userAgent: this.userAgent, signal })
+    }
     const sources = parseStartpage(page.html, Number.POSITIVE_INFINITY)
     if (sources.length === 0) {
       const verdict = classifyChallengeResponse(challengePageInput(page))
@@ -85,14 +101,25 @@ export function parseStartpage(html: string, limit: number): WebSearchSource[] {
   return sources
 }
 
+function isStartpageHost(href: string): boolean {
+  try {
+    const host = new URL(href).hostname
+    return host === 'startpage.com' || host.endsWith('.startpage.com')
+  } catch {
+    return false
+  }
+}
+
 function parseStartpageRow(slice: string): WebSearchSource | undefined {
-  const link = anchors(slice).find(anchor =>
-    isUsableUrl(anchor.href) && anchor.text.length > 0
-    && (anchor.attrs.class ?? '').split(/\s+/).includes('result-title')
-    && !anchor.href.includes('startpage.com/sp/search'))
+  const link = anchors(slice).find(anchor => {
+    if (!isUsableUrl(anchor.href) || anchor.text.length === 0 || isStartpageHost(anchor.href)) return false
+    const classes = (anchor.attrs.class ?? '').split(/\s+/)
+    return classes.includes('result-title') || classes.includes('result-link')
+  })
   if (link === undefined) return undefined
 
-  const title = link.text
+  const heading = /<h[23]\b[^>]*>([\s\S]*?)<\/h[23]>/i.exec(slice)?.[1]
+  const title = heading === undefined ? link.text : cleanText(heading)
   const snippetTag = elementsByClass(slice, 'description', 'p').at(0)
   const snippet = snippetTag === undefined ? undefined : elementText(slice, snippetTag)
 

@@ -102,10 +102,22 @@ export function parseMojeek(html: string, limit: number): WebSearchSource[] {
   return sources
 }
 
+function isMojeekHost(href: string): boolean {
+  try {
+    const host = new URL(href).hostname
+    return host === 'mojeek.com' || host.endsWith('.mojeek.com')
+      || host === 'mojeek.co.uk' || host.endsWith('.mojeek.co.uk')
+      || host === 'mojeek.fr' || host.endsWith('.mojeek.fr')
+      || host === 'mojeek.de' || host.endsWith('.mojeek.de')
+  } catch {
+    return false
+  }
+}
+
 function parseMojeekRow(slice: string): WebSearchSource | undefined {
   const titleMatch = /<h2\b[^>]*>\s*<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(slice)
   const href = titleMatch?.[1]
-  if (!isUsableUrl(href)) return undefined
+  if (!isUsableUrl(href) || isMojeekHost(href)) return undefined
   const title = titleMatch === null ? '' : cleanText(titleMatch[2] ?? '')
 
   const snippetTag = scanTags(slice, (t, attrs) => t === 'p' && (attrs.class ?? '').split(/\s+/).includes('s')).at(0)

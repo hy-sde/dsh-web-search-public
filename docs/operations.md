@@ -28,10 +28,10 @@ admitted attempt uses only the remaining budget.
 
 | Engine | Typical live behavior | Failure mode |
 | --- | --- | --- |
-| Startpage | organic results via `div.result`; homepage GET plus search POST | bot challenge → structured `challenge` failure |
-| DuckDuckGo | organic results via `div.result__body`; wrapper URLs unwrapped; ads skipped | recognized challenge or unrecognized page → structured failure |
-| Ecosia | `a.result__a` + `p.result__quote`; frequently 403 for headless clients | HTTP 403 or challenge → breaker trip; optional browser escalation |
-| Google | consent-cookie scrape of `div#search` `<h3>` anchors | consent/JS wall → challenge; optional browser escalation |
+| Startpage | organic results via `div.result` (`result-title`/`result-link`); homepage-token POST, GET fallback | bot challenge → structured `challenge` failure |
+| DuckDuckGo | organic results via `div.result__body`; wrapper URLs unwrapped; ads skipped; continuation-form pagination; dates from `result__extras__url` | recognized challenge or unrecognized page → structured failure |
+| Ecosia | `article[data-test-id="organic-result"]` cards or `a.result__a` + `p.result__quote`; frequently 403 for headless clients | HTTP 403 or challenge → breaker trip; optional browser escalation |
+| Google | consent-cookie scrape of `div#search` `<h3>` anchors (`udm=14` web results) | consent/JS wall → challenge; optional browser escalation |
 | Mojeek | `ul.results-standard` / `li` / `h2` anchors + `p.s` | ALTCHA wall → challenge; optional browser escalation |
 
 
@@ -48,9 +48,10 @@ change and record what you observed.
 
 ## Outbound request profile
 
-- User-Agent: a browser-shaped constant defined in `src/types.ts`. It deliberately differs
-  from `web-fetch-http`’s product User-Agent so search engines receive a realistic client
-  rather than a crawler identity.
+- User-Agent: the current stable Chrome major (counted from the four-week release cadence
+  in `src/engines/browser-headers.ts`) formatted as a macOS Chrome UA in `src/types.ts`. It
+  deliberately differs from `web-fetch-http`’s product User-Agent so search engines receive
+  a realistic, non-stale client rather than a crawler identity.
 - Accept: `text/html, application/xhtml+xml, text/plain;q=0.9, */*;q=0.5`, plus an
   accept-language header.
 - Body limits: plain-fetch responses are capped at 2 MiB while streaming; rendered browser

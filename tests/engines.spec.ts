@@ -13,12 +13,13 @@ import {
 } from '../src/engines/challenge.ts'
 import type { PageScraper } from '../src/engines/browser-page.ts'
 import { createEngines } from '../src/engines/index.ts'
-import { parseDuckDuckGo, unwrapDdgHref } from '../src/engines/duckduckgo.ts'
+import { parseDuckDuckGo, parseContinuationForm, unwrapDdgHref } from '../src/engines/duckduckgo.ts'
 import { parseEcosia, isBlockedPage } from '../src/engines/ecosia.ts'
 import { parseGoogle, unwrapGoogleHref, blockReason } from '../src/engines/google.ts'
 import { parseMojeek, isRobotPage } from '../src/engines/mojeek.ts'
 import { collectHiddenInputs, parseStartpage } from '../src/engines/startpage.ts'
-import { fetchHtml } from '../src/engines/http.ts'
+import { decodeHtmlBody, fetchHtml } from '../src/engines/http.ts'
+import { chromeUserAgent, latestMajor } from '../src/engines/browser-headers.ts'
 import { enginePages, queryEchoPage, SEARCH_SOURCE } from './search-pages.ts'
 
 describe('unwrapDdgHref', () => {
@@ -84,6 +85,42 @@ describe('parseDuckDuckGo', () => {
     const sources = parseDuckDuckGo(withAd, 10)
     expect(sources).toHaveLength(1)
     expect(sources[0]!.url).toBe('https://example.org/ok')
+  })
+
+  it('lifts publishedAt from live result__extras__url spans, never from a snippet date', () => {
+    const live = [
+      '<div class="result">',
+      '  <a class="result__a" href="https://example.org/a">Dated</a>',
+      '  <div class="result__extras"><div class="result__extras__url">',
+      '    <a class="result__url" href="https://example.org/a">example.org/a</a>',
+      '    <span>&nbsp; &nbsp; 2026-07-30T20:19:00.0000000</span>',
+      '  </div></div>',
+      '  <div class="result__snippet">Snippet with 2020-01-02 date text.</div>',
+      '</div>',
+      '<div class="result">',
+      '  <a class="result__a" href="https://example.org/b">Undated</a>',
+      '  <div class="result__snippet">2020-01-02</div>',
+      '</div>',
+    ].join('')
+    const sources = parseDuckDuckGo(live, 10)
+    expect(sources[0]!.publishedAt).toBe('2026-07-30')
+    expect(sources[1]!.publishedAt).toBeUndefined()
+  })
+})
+
+describe('parseContinuationForm', () => {
+  it('extracts all hidden fields only from the form carrying s and vqd', () => {
+    const html = [
+      '<form><input name="q" value="other"></form>',
+      '<form method="post">',
+      '  <input type="hidden" name="s" value="10" />',
+      '  <input value="l" type="hidden" name="v" />',
+      '  <input name="vqd" value="test-vqd" type="hidden" />',
+      '</form>',
+    ].join('')
+    const form = parseContinuationForm(html)
+    expect(form).toBeInstanceOf(URLSearchParams)
+    expect(Object.fromEntries(form!)).toEqual({ s: '10', v: 'l', vqd: 'test-vqd' })
   })
 })
 
@@ -188,6 +225,21 @@ describe('parseEcosia', () => {
     expect(sources).toHaveLength(2)
     expect(sources[0]).toEqual({ url: 'https://ecosia.test/first', title: 'Ecosia First' })
     expect(sources[1]).toEqual({ url: 'https://ecosia.test/third', title: 'Ecosia Third', snippet: 'Third snippet.' })
+  })
+
+  it('parses current organic-result cards and rejects ecosia.org internal links', () => {
+    const page = [
+      '<article data-test-id="organic-result">',
+      '  <a href="https://ecosia.test/current"><h2 data-test-id="result-title">Current Card</h2></a>',
+      '  <p data-test-id="web-result-description">Current snippet.</p>',
+      '</article>',
+      '<article data-test-id="organic-result">',
+      '  <a href="https://www.ecosia.org/images"><h2 data-test-id="result-title">Internal</h2></a>',
+      '</article>',
+    ].join('')
+    expect(parseEcosia(page, 10)).toEqual([
+      { url: 'https://ecosia.test/current', title: 'Current Card', snippet: 'Current snippet.' },
+    ])
   })
 })
 
@@ -684,6 +736,78 @@ describe('engine search controls', () => {
       }
     },
   )
+})
+
+describe('engine fallback and pagination', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('Startpage falls back to a GET search when the homepage yields no sc token', async () => {
+    const requests: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : String(input)
+      requests.push(url)
+      if (url === 'https://www.startpage.com/') {
+        return new Response('<html><body>no form</body></html>', { status: 200 })
+      }
+      return new Response(
+        '<div class="result"><a class="result-link" href="https://sp.test/a"><h2>Startpage result</h2></a><p class="description">Snippet.</p></div>',
+        { status: 200 },
+      )
+    }))
+    const engine = createEngines(['startpage'], 'test-agent')[0]!
+    const sources = await engine.search({ query: 'fallback query' })
+    expect(sources).toEqual([{ url: 'https://sp.test/a', title: 'Startpage result', snippet: 'Snippet.' }])
+    const searchUrl = new URL(requests.at(-1)!)
+    expect(searchUrl.pathname).toBe('/sp/search')
+    expect(searchUrl.searchParams.get('query')).toBe('fallback query')
+  })
+
+  it('DuckDuckGo follows the continuation form to satisfy a 20-result request', async () => {
+    const bodies: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      bodies.push(String(init?.body ?? ''))
+      const page = bodies.length === 1 ? 0 : 10
+      const results = Array.from({ length: 10 }, (_, i) => {
+        const index = page + i
+        return `<div class="result"><a class="result__a" href="https://example.org/${index}">Result ${index}</a></div>`
+      }).join('')
+      const form = bodies.length === 1
+        ? '<form><input type="hidden" name="s" value="10"><input type="hidden" name="vqd" value="v1"></form>'
+        : ''
+      return new Response(`${results}${form}`, { status: 200 })
+    }))
+    const engine = createEngines(['duckduckgo'], 'test-agent')[0]!
+    const sources = await engine.search({ query: 'paginate', maxResults: 20 })
+    expect(bodies).toHaveLength(2)
+    expect(new URLSearchParams(bodies[0]).get('b')).toBe('')
+    expect(new URLSearchParams(bodies[1]).get('s')).toBe('10')
+    expect(sources).toHaveLength(20)
+    expect(sources.at(-1)!.url).toBe('https://example.org/19')
+  })
+})
+
+describe('charset decoding', () => {
+  it('honors the declared charset and meta charset sniff, falling back to UTF-8', () => {
+    const gbk = new Uint8Array([0xD6, 0xD0, 0xCE, 0xC4]) // 中文 in GBK
+    expect(decodeHtmlBody(gbk, 'text/html; charset=gbk')).toBe('中文')
+    const meta = new TextEncoder().encode('<html><head><meta charset="gbk"></head><body>')
+    const body = new Uint8Array([...meta, ...gbk])
+    expect(decodeHtmlBody(body, null)).toContain('中文')
+    // A JSON payload quoting a meta tag is never re-decoded from that quote.
+    const json = new TextEncoder().encode('{"text":"<meta charset=\\"gbk\\">"}')
+    expect(decodeHtmlBody(json, 'application/json')).toBe('{"text":"<meta charset=\\"gbk\\">"}')
+  })
+})
+
+describe('user-agent release math', () => {
+  it('advances Chrome and Firefox majors on the four-week cadence', () => {
+    expect(latestMajor('chrome', Date.UTC(2024, 10, 12))).toBe(131)
+    expect(latestMajor('chrome', Date.UTC(2024, 11, 10))).toBe(132)
+    expect(latestMajor('firefox', Date.UTC(2024, 10, 26))).toBe(133)
+    expect(chromeUserAgent('macos', 155)).toContain('Chrome/155.0.0.0')
+  })
 })
 
 describe('browser-backed challenge recovery', () => {

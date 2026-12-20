@@ -8,6 +8,32 @@ import { EngineSearchFailure } from '../types.ts'
 /** Maximum decoded response bytes accepted from one plain-fetch engine request. */
 export const MAX_HTML_BYTES = 2 * 1024 * 1024
 
+/**
+ * Decode an HTML body honoring the declared charset (Content-Type header,
+ * then, for HTML or untyped bodies, a cheap `<meta charset>` sniff), falling
+ * back to UTF-8. A JSON/text payload quoting a `<meta charset>` tag is never
+ * re-decoded from that quoted markup.
+ */
+export function decodeHtmlBody(bytes: Uint8Array, contentType: string | null): string {
+  let label = contentType === null ? undefined : /charset\s*=\s*"?([\w-]+)"?/i.exec(contentType)?.[1]
+  if (label === undefined && (contentType === null || contentType.trim() === '' || /html/i.test(contentType))) {
+    // All charsets we can decode are ASCII-compatible in the prefix, so a
+    // latin1 view of the first 2KB is enough to find a <meta charset>.
+    label = /<meta[^>]+charset\s*=\s*["']?([\w-]+)/i.exec(
+      new TextDecoder('latin1').decode(bytes.subarray(0, 2048)),
+    )?.[1]
+  }
+  if (label !== undefined && !/^utf-?8$/i.test(label)) {
+    try {
+      return new TextDecoder(label).decode(bytes)
+    } catch {
+      // Unknown/unsupported label — fall back to UTF-8.
+    }
+  }
+  // TextDecoder drops a leading BOM and defaults to UTF-8.
+  return new TextDecoder().decode(bytes)
+}
+
 /** Read one response body without buffering more than {@link MAX_HTML_BYTES}. */
 export async function readHtmlResponse(response: Response): Promise<string> {
   const declaredLength = response.headers.get('content-length')
@@ -20,32 +46,34 @@ export async function readHtmlResponse(response: Response): Promise<string> {
   }
   if (response.body === null) return ''
   const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
+  // One buffer grown up to the cap: a body delivered as many tiny (or empty)
+  // chunks must not retain one object per chunk.
+  let buffer = new Uint8Array(Math.min(MAX_HTML_BYTES, 64 * 1024))
   let length = 0
   try {
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
-      length += value.byteLength
-      if (length > MAX_HTML_BYTES) {
+      const accepted = Math.min(value.byteLength, MAX_HTML_BYTES - length)
+      if (length + accepted > buffer.byteLength) {
+        const grown = new Uint8Array(Math.min(MAX_HTML_BYTES, Math.max(length + accepted, buffer.byteLength * 2)))
+        grown.set(buffer.subarray(0, length))
+        buffer = grown
+      }
+      buffer.set(value.subarray(0, accepted), length)
+      length += accepted
+      if (accepted < value.byteLength) {
         await reader.cancel()
         throw new EngineSearchFailure(
           'invalidResponse',
           `response exceeded the ${MAX_HTML_BYTES}-byte HTML limit`,
         )
       }
-      chunks.push(value)
     }
   } finally {
     reader.releaseLock()
   }
-  const bytes = new Uint8Array(length)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return new TextDecoder().decode(bytes)
+  return decodeHtmlBody(buffer.subarray(0, length), response.headers.get('content-type'))
 }
 
 /**

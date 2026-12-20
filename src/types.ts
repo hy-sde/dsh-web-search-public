@@ -5,6 +5,7 @@
  */
 
 import type { WebSearchSource } from '@deepseek-ai/dsh-web'
+import { chromeUserAgent } from './engines/browser-headers.ts'
 import type { PublicSearchRequest, QuerySyntax } from './query.ts'
 
 /** The anonymous engines the provider fans out to. */
@@ -80,5 +81,4 @@ export class EngineSearchFailure extends Error {
  * this is the public-web scrape distinct from `@deepseek-ai/dsh-web-fetch-http`,
  * which deliberately identifies itself.
  */
-export const DEFAULT_USER_AGENT =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+export const DEFAULT_USER_AGENT = chromeUserAgent('macos')

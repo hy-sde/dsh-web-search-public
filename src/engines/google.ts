@@ -60,7 +60,10 @@ export class GoogleEngine implements PublicEngine {
     const params = new URLSearchParams({
       q: formatScraperQuery(request.query, request.parsedQuery),
       hl: 'en',
+      gl: 'us',
       num: String(count),
+      udm: '14',
+      pws: '0',
     })
     if (request.recency !== undefined) params.set('tbs', RECENCY_TO_TBS[request.recency])
     const page = await browserFetch(`${SEARCH_URL}?${params}`, {
@@ -91,18 +94,27 @@ export class GoogleEngine implements PublicEngine {
   }
 }
 
+function isGoogleHost(value: string): boolean {
+  try {
+    const host = new URL(value).hostname
+    return host === 'google.com' || host === 'www.google.com'
+  } catch {
+    return false
+  }
+}
+
 /** Resolve Google's `/url?q=` redirect wrapper; other usable URLs pass through. Exported for tests. */
 export function unwrapGoogleHref(href: string): string | undefined {
   if (href.startsWith('/url?q=')) {
     try {
       const target = new URL(href, 'https://www.google.com').searchParams.get('q')
-      if (target === null) return undefined
+      if (target === null || isGoogleHost(target)) return undefined
       return isUsableUrl(target) ? target : undefined
     } catch {
       return undefined
     }
   }
-  return isUsableUrl(href) ? href : undefined
+  return isUsableUrl(href) && !isGoogleHost(href) ? href : undefined
 }
 
 /** Parse Google's classic results page. Exported for contract tests. */

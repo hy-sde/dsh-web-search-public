@@ -55,6 +55,8 @@ export {
   SOFT_DEADLINE_MS,
 } from './provider.ts'
 export { createEngines } from './engines/index.ts'
+export { chromeUserAgent, latestMajor } from './engines/browser-headers.ts'
+export type { CadenceBrowser, OperatingSystem } from './engines/browser-headers.ts'
 export {
   DEFAULT_ENGINE_ORDER,
   DEFAULT_ENGINE_TIMEOUT_MS,
