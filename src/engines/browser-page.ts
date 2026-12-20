@@ -253,6 +253,33 @@ async function browseHtmlPage(
   throw new EngineSearchFailure('challenge', 'browser search failed: every attempt answered with a challenge page')
 }
 
+/**
+ * Navigate directly through the browser without a preceding plain fetch.
+ * Engines with a custom plain request (for example Startpage's homepage-token
+ * POST) use this after the plain page is classified as blocked or the plain
+ * request fails, so the browser gets the canonical GET search URL.
+ * @param url target URL to navigate in the browser.
+ * @param options browser options; `browser` must be configured.
+ * @returns the rendered page after retries and challenge checks.
+ * @throws {BrowserUnavailableError} when the host browser service is not mounted.
+ */
+export async function browserEscalate(url: string, options: BrowserFetchOptions): Promise<LoadedHtmlPage> {
+  const fallback = options.browser
+  if (fallback === undefined) {
+    throw new BrowserUnavailableError('browser escalation is not configured')
+  }
+  if (options.signal?.aborted) throw new EngineSearchFailure('canceled', 'aborted by caller')
+  return browseHtmlPage(
+    url,
+    fallback,
+    options.pageTimeoutMs ?? BROWSER_PAGE_TIMEOUT_MS,
+    options.signal,
+    (): never => {
+      throw new BrowserUnavailableError()
+    },
+  )
+}
+
 /** Fetch with a browser profile; escalate rejected/challenged responses to the real browser. */
 export async function browserFetch(url: string, options: BrowserFetchOptions): Promise<LoadedHtmlPage> {
   const fallback = options.browser

@@ -14,8 +14,8 @@ import { StartpageEngine } from './startpage.ts'
 type EngineFactory = (userAgent: string, scraper?: PageScraper) => PublicEngine
 
 const ENGINE_FACTORIES: Record<string, EngineFactory> = {
-  startpage: userAgent => new StartpageEngine(userAgent),
-  duckduckgo: userAgent => new DuckDuckGoEngine(userAgent),
+  startpage: (userAgent, scraper) => new StartpageEngine(userAgent, scraper),
+  duckduckgo: (userAgent, scraper) => new DuckDuckGoEngine(userAgent, scraper),
   ecosia: (userAgent, scraper) => new EcosiaEngine(userAgent, scraper),
   google: (userAgent, scraper) => new GoogleEngine(userAgent, scraper),
   mojeek: (userAgent, scraper) => new MojeekEngine(userAgent, scraper),

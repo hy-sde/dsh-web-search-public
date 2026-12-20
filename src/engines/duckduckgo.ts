@@ -6,12 +6,43 @@
 import type { WebSearchSource } from '@deepseek-ai/dsh-web'
 import { EngineSearchFailure, type PublicEngine, type PublicEngineId } from '../types.ts'
 import { DUCKDUCKGO_QUERY_SYNTAX, formatScraperQuery, parseSearchQuery, type PublicSearchRequest } from '../query.ts'
-import { challengePageInput, classifyChallengeResponse, describeChallenge } from './challenge.ts'
+import {
+  browserEscalate,
+  BrowserUnavailableError,
+  type LoadedHtmlPage,
+  type PageScraper,
+} from './browser-page.ts'
+import { challengePageInput, classifyChallengeResponse, describeChallenge, type ChallengeVerdict } from './challenge.ts'
 import { acceptSearchPage, anchors, cleanText, elementText, elementsByClass, isUsableUrl, scanTags, stripNoise } from './html.ts'
 import { fetchHtml, isOkStatus } from './http.ts'
 
 const HTML_ENDPOINT = 'https://html.duckduckgo.com/html/'
+const HOME_URL = 'https://html.duckduckgo.com/'
+const RESULT_RENDER_TIMEOUT_MS = 10_000
 const RECENCY_TO_DF = { day: 'd', week: 'w', month: 'm', year: 'y' } as const
+
+type ClassifiablePage = Pick<LoadedHtmlPage, 'html' | 'status' | 'cfMitigated' | 'contentType'>
+
+/**
+ * Detect challenge evidence (response-header, live-form, structural DOM) with
+ * verdict detail, without rejecting query echoes.
+ * @param page Loaded search response.
+ * @returns The challenge verdict, or `undefined` when the page is usable.
+ */
+export function blockedVerdict(page: ClassifiablePage): ChallengeVerdict | undefined {
+  const verdict = classifyChallengeResponse(challengePageInput(page))
+  if (verdict === undefined || parseDuckDuckGo(page.html, 1).length > 0) return undefined
+  return verdict
+}
+
+/**
+ * Detect blocking statuses and challenge markup.
+ * @param page Loaded search response.
+ * @returns Whether browser escalation or a challenge failure is required.
+ */
+export function isBlockedPage(page: ClassifiablePage): boolean {
+  return page.status === 403 || page.status === 429 || blockedVerdict(page) !== undefined
+}
 /** DuckDuckGo's documented `kl` locale values. */
 const DDG_KL_CODES: Readonly<Record<string, true>> = {
   'xa-ar': true, 'xa-en': true, 'ar-es': true, 'au-en': true, 'at-de': true,
@@ -60,7 +91,7 @@ export class DuckDuckGoEngine implements PublicEngine {
   readonly id: PublicEngineId = 'duckduckgo'
   readonly querySyntax = DUCKDUCKGO_QUERY_SYNTAX
 
-  constructor(private readonly userAgent: string) {}
+  constructor(private readonly userAgent: string, private readonly scraper?: PageScraper) {}
 
   async search(request: PublicSearchRequest, signal?: AbortSignal): Promise<WebSearchSource[]> {
     const parsedQuery = request.parsedQuery ?? parseSearchQuery(request.query)
@@ -82,20 +113,36 @@ export class DuckDuckGoEngine implements PublicEngine {
     let lastHtml = ''
 
     while (nextForm !== undefined && sources.length < target) {
-      const page = await fetchHtml({
-        url: HTML_ENDPOINT,
-        method: 'POST',
-        body: nextForm.toString(),
-        userAgent: this.userAgent,
-        signal,
-      })
+      const fallbackUrl = new URL(HTML_ENDPOINT)
+      for (const [key, value] of nextForm) {
+        if (key === 'b' && value === '') continue
+        fallbackUrl.searchParams.append(key, value)
+      }
+      let page: ClassifiablePage
+      try {
+        page = await fetchHtml({
+          url: HTML_ENDPOINT,
+          method: 'POST',
+          body: nextForm.toString(),
+          userAgent: this.userAgent,
+          signal,
+        })
+      } catch (error) {
+        if (signal?.aborted || this.scraper === undefined) throw error
+        page = await this.escalateOrThrow(error, fallbackUrl.href, this.scraper, signal)
+      }
+      if (this.scraper !== undefined && (!isOkStatus(page.status) || isBlockedPage(page))) {
+        try {
+          page = await this.escalate(fallbackUrl.href, signal, this.scraper)
+        } catch (error) {
+          if (!(error instanceof BrowserUnavailableError)) throw error
+        }
+      }
       lastHtml = page.html
       const parsed = parseDuckDuckGo(page.html, Number.POSITIVE_INFINITY)
-      if (parsed.length === 0) {
-        const verdict = classifyChallengeResponse(challengePageInput(page))
-        if (verdict !== undefined) {
-          throw new EngineSearchFailure('challenge', `duckduckgo answered with a bot challenge page (${describeChallenge(verdict)})`)
-        }
+      const verdict = blockedVerdict(page)
+      if (verdict !== undefined) {
+        throw new EngineSearchFailure('challenge', `duckduckgo answered with a bot challenge page (${describeChallenge(verdict)})`)
       }
       if (!isOkStatus(page.status)) {
         throw new EngineSearchFailure('http', `HTTP ${page.status}`, page.status)
@@ -111,6 +158,34 @@ export class DuckDuckGoEngine implements PublicEngine {
       nextForm = sources.length < target ? parseContinuationForm(page.html) : undefined
     }
     return acceptSearchPage(this.id, lastHtml, sources)
+  }
+
+  private async escalateOrThrow(
+    error: unknown,
+    url: string,
+    scraper: PageScraper,
+    signal?: AbortSignal,
+  ): Promise<LoadedHtmlPage> {
+    try {
+      return await this.escalate(url, signal, scraper)
+    } catch (fallbackError) {
+      if (fallbackError instanceof BrowserUnavailableError) throw error
+      throw fallbackError
+    }
+  }
+
+  private escalate(url: string, signal: AbortSignal | undefined, scraper: PageScraper): Promise<LoadedHtmlPage> {
+    return browserEscalate(url, {
+      userAgent: this.userAgent,
+      ...(signal !== undefined ? { signal } : {}),
+      referer: HOME_URL,
+      browser: {
+        scrape: scraper,
+        homeUrl: HOME_URL,
+        ready: { selector: 'div.result', timeoutMs: RESULT_RENDER_TIMEOUT_MS },
+        shouldFallback: isBlockedPage,
+      },
+    })
   }
 }
 

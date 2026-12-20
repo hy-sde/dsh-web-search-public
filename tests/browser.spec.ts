@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   BrowserUnavailableError,
+  browserEscalate,
   browserFetch,
   BROWSER_PAGE_TIMEOUT_MS,
   MAX_RENDERED_HTML_CHARS,
@@ -300,12 +301,33 @@ describe('browserFetch', () => {
       headers: { 'content-type': 'text/html' },
     }))
     const scrape = vi.fn(async () => { throw new BrowserUnavailableError() })
-    await expect(browserFetch('https://www.google.com/search?q=x', {
+    await expect(browserFetch('https://www.mojeek.com/search?q=x', {
       userAgent: UA,
       browser: { scrape, shouldFallback: () => true },
     })).rejects.toMatchObject({
       kind: 'challenge',
       message: expect.stringContaining('DataDome via page marker'),
     })
+  })
+})
+
+describe('browserEscalate', () => {
+  const SERP = '<div class="result"><a class="result-link" href="https://s.test/a">Result</a></div>'
+
+  it('navigates directly without a plain fetch when the engine already has a blocked POST result', async () => {
+    const fetch = fetchMock()
+    const scrape = vi.fn(async (url: string) => ({ html: SERP, status: 200, url }))
+    const page = await browserEscalate('https://www.startpage.com/sp/search?query=x', {
+      userAgent: UA,
+      browser: { scrape, shouldFallback: candidate => !candidate.html.includes('result') },
+    })
+    expect(page.html).toBe(SERP)
+    expect(scrape).toHaveBeenCalledTimes(1)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('throws BrowserUnavailableError when no browser fallback is configured', async () => {
+    await expect(browserEscalate('https://www.startpage.com/sp/search?query=x', { userAgent: UA }))
+      .rejects.toBeInstanceOf(BrowserUnavailableError)
   })
 })

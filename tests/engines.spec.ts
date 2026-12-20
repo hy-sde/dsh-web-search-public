@@ -11,7 +11,7 @@ import {
   scanChallengePage,
   type ChallengePageInput,
 } from '../src/engines/challenge.ts'
-import type { PageScraper } from '../src/engines/browser-page.ts'
+import { BrowserUnavailableError, type PageScraper } from '../src/engines/browser-page.ts'
 import { createEngines } from '../src/engines/index.ts'
 import { parseDuckDuckGo, parseContinuationForm, unwrapDdgHref } from '../src/engines/duckduckgo.ts'
 import { parseEcosia, isBlockedPage } from '../src/engines/ecosia.ts'
@@ -552,7 +552,7 @@ describe.each(enginePages)('$id query and challenge classification', ({ id, quer
     vi.unstubAllGlobals()
   })
 
-  const browserModes = id === 'google' || id === 'ecosia' || id === 'mojeek' ? [false, true] : [false]
+  const browserModes = [false, true]
   for (const { name, body, sources } of [
     { name: 'empty results', body: '<p>No results found.</p>', sources: [] },
     { name: 'organic results', body: resultHtml, sources: [SEARCH_SOURCE] },
@@ -815,13 +815,33 @@ describe('browser-backed challenge recovery', () => {
     vi.unstubAllGlobals()
   })
 
-  it.each(enginePages.filter(({ id }) => id === 'google' || id === 'ecosia' || id === 'mojeek'))(
+  it.each(enginePages)(
     '$id accepts query echoes in the page returned after escalation',
     async ({ id, query, resultHtml, wallHtml }) => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(wallHtml, { status: 200, headers: { 'content-type': 'text/html' } })))
       const scrape: PageScraper = async url => ({ url, status: 200, html: queryEchoPage(query, resultHtml) })
       const engine = createEngines([id], 'test-agent', scrape)[0]!
       await expect(engine.search({ query })).resolves.toEqual([SEARCH_SOURCE])
+    },
+  )
+
+  it.each(enginePages)(
+    '$id escalates a failed plain request to the browser',
+    async ({ id, query, resultHtml }) => {
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('network unreachable') }))
+      const scrape: PageScraper = async url => ({ url, status: 200, html: queryEchoPage(query, resultHtml) })
+      const engine = createEngines([id], 'test-agent', scrape)[0]!
+      await expect(engine.search({ query })).resolves.toEqual([SEARCH_SOURCE])
+    },
+  )
+
+  it.each(enginePages)(
+    '$id reports a challenge when the browser service is unavailable',
+    async ({ id, query, wallHtml }) => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(wallHtml, { status: 200, headers: { 'content-type': 'text/html' } })))
+      const scrape: PageScraper = async () => { throw new BrowserUnavailableError() }
+      const engine = createEngines([id], 'test-agent', scrape)[0]!
+      await expect(engine.search({ query })).rejects.toMatchObject({ kind: 'challenge' })
     },
   )
 

@@ -26,9 +26,9 @@ export const DEFAULT_ENGINE_ORDER: readonly PublicEngineId[] = PUBLIC_ENGINE_IDS
  * Default per-engine transport timeout (ms). The fan-out starts every engine
  * concurrently and bounds the whole call with soft/hard aggregate deadlines
  * (5 s / 30 s), so this cap only limits one engine that ignores the
- * aggregate's cancellation. Browser-backed engines (google/ecosia/mojeek) may
- * spend it on fetch → browser escalation, so the default is 30 s —
- * comfortably under the 60 s search-tool budget mounted by the web seam.
+ * aggregate's cancellation. Browser-backed engines may spend it on
+ * fetch → browser escalation, so the default is 30 s — comfortably under the
+ * 60 s search-tool budget mounted by the web seam.
  */
 export const DEFAULT_ENGINE_TIMEOUT_MS = 30_000
 

@@ -1296,6 +1296,48 @@ describe('plugin boot', () => {
     }
   })
 
+  it.each([
+    {
+      id: 'startpage' as const,
+      html: '<div class="result"><a class="result-title result-link" href="https://browser.test/startpage">Startpage via browser</a></div>',
+      title: 'Startpage via browser',
+    },
+    {
+      id: 'duckduckgo' as const,
+      html: '<div class="result"><a class="result__a" href="https://browser.test/duckduckgo">DuckDuckGo via browser</a></div>',
+      title: 'DuckDuckGo via browser',
+    },
+  ])('routes a blocked $id search through the mounted browser service', async ({ id, html, title }) => {
+    class BrowserProbe extends Service {
+      constructor(ctx: Context) {
+        super(ctx, 'browser')
+      }
+
+      async fetchPageHtml(url: string): Promise<{ html: string; status: number; url: string }> {
+        return { html, status: 200, url }
+      }
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('blocked', { status: 403 })))
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const browserFiber = await ctx.plugin(BrowserProbe)
+    const fiber = await ctx.plugin(publicPlugin, {
+      engines: [id],
+      softDeadlineMs: 50,
+      hardDeadlineMs: 500,
+      maxRetries: 0,
+    })
+    try {
+      await expect(ctx.web.search({ query: 'example' })).resolves.toMatchObject({
+        sources: [{ url: `https://browser.test/${id}`, title }],
+      })
+    } finally {
+      await fiber.dispose()
+      await browserFiber.dispose()
+    }
+  })
+
   it('lets the web seam report locally discarded results as truncated', async () => {
     vi.stubGlobal('fetch', routerFixture())
     const ctx = new Context()

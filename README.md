@@ -292,12 +292,14 @@ the 60-second search budget `dsh-tool-web` books in the shipped harness bundle.
 
 ### Browser escalation (bot walls)
 
-Google, Ecosia and Mojeek are browser-backed: each engine first tries a plain `fetch` carrying
-coherent Chrome navigation headers. A recognized JavaScript, Cloudflare, ALTCHA, or unusual-
-traffic wall escalates through `ctx.browser.fetchPageHtml` when that optional service is
-mounted. Escalation may seed a home URL, wait for a results selector, or handle ALTCHA.
-Browser behavior and hardening are owned by the mounted browser provider. The circuit breaker
-opens only when every available transport is blocked.
+All five engines are browser-backed: each engine first tries a plain `fetch` carrying
+coherent Chrome navigation headers. A recognized JavaScript, Cloudflare, ALTCHA, unusual-
+traffic wall, blocking status, or transport failure escalates through
+`ctx.browser.fetchPageHtml` when that optional service is mounted. Startpage and DuckDuckGo
+also re-issue their search as a browser GET after a blocked form response. Escalation may seed
+a home URL, wait for a results selector, or handle ALTCHA. Browser behavior and hardening are
+owned by the mounted browser provider. The circuit breaker opens only when every available
+transport is blocked.
 
 Escalation resolves the `browser` service lazily at the first challenged fetch, so mount order
 never matters. The plugin validates the live `fetchPageHtml` method and its `html`, `status`,
@@ -377,7 +379,8 @@ same `WEB_PROVIDER_ERROR` with `public search engines are rate limited (…); re
 - **Responses are bounded.** Plain-fetch HTML is limited to 2 MiB before parsing; browser
   escalation rejects rendered HTML above 2 Mi characters.
 - **No fetch provider of our own.** This bundle mounts no fetch provider and changes no
-  `tool-web` settings.
+  `tool-web` settings. Browser escalation is a host-service call inside `web_search`; it does
+  not require the model-facing `browser` tool to be mounted.
 - **Redirect policy is per transport.** Plain-fetch legs use `redirect: "error"`. Browser
   escalation navigates like a browser and may follow redirects.
 - **Challenges are expected.** Recognized challenge pages produce structured failures.
