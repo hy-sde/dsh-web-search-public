@@ -349,6 +349,15 @@ function isSoftTransport(message: string): boolean {
 export class PublicSearchProvider implements WebSearchProvider {
   readonly id = PUBLIC_PROVIDER_ID
 
+  /** Display name shown by DSH provider pickers and settings. */
+  readonly title = 'Public web search'
+
+  /** Picker description shown while this provider is selected. */
+  readonly description: NonNullable<WebSearchProvider['description']> = {
+    en: 'No API key or account is needed; results are consensus-merged from public search engines, and coverage can drop when an engine rate-limits or challenges requests.',
+    zh: '无需 API Key 或账号；并发检索多个公共搜索引擎并按共识合并结果，个别引擎限流或要求验证时覆盖范围会缩小。',
+  }
+
   /** Resolved retry count (see {@link PublicSearchProviderOptions.maxRetries}). */
   private readonly maxRetries: number
   /** Resolved base retry delay (see {@link PublicSearchProviderOptions.retryDelayMs}). */
@@ -406,6 +415,17 @@ export class PublicSearchProvider implements WebSearchProvider {
   /** Credential-free: usable whenever at least one engine is configured. */
   available(): boolean {
     return this.options.engines.length > 0
+  }
+
+  /**
+   * Wait until every in-flight search and engine operation has settled
+   * without aborting them. Used when a live config edit retires a provider
+   * while searches are still running; new searches are routed elsewhere.
+   */
+  async whenIdle(): Promise<void> {
+    while (this.active.size > 0 || this.inflight.size > 0) {
+      await Promise.allSettled([...this.active, ...this.inflight])
+    }
   }
 
   /**

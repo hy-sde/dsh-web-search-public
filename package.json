@@ -10,6 +10,7 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./client": "./dist/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
@@ -26,7 +27,9 @@
   ],
   "scripts": {
     "clean": "rm -rf dist coverage",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "npm run build:host && npm run build:client",
+    "build:host": "tsc -p tsconfig.build.json",
+    "build:client": "tsdown",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:real": "vitest run --config vitest.real.config.ts",
@@ -53,6 +56,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     }
   },
   "keywords": [
@@ -73,9 +83,15 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/cordis-plugin-loader": "^1.2.1",
     "@deepseek-ai/dsh-web": "^0.3.0-rc.1",
     "@types/node": "24.12.4",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
     "publint": "0.3.21",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tsdown": "^0.22.14",
     "tsx": "4.22.1",
     "typescript": "5.9.3",
     "vitest": "3.2.7"

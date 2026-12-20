@@ -11,8 +11,10 @@
  * @module @hy-sde-org/dsh-web-search-public/tests/public
  */
 
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/cordis-plugin-loader'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import type { WebSearchRequest, WebSearchSource } from '@deepseek-ai/dsh-web'
 import * as publicPlugin from '../src/index.ts'
@@ -1119,6 +1121,82 @@ describe('plugin boot', () => {
       snippet: 'First description here.',
     })
     await fiber.dispose()
+  })
+
+  it('swaps the provider on loader/volatile-update and keeps in-flight searches alive', async () => {
+    interface LiveState {
+      engines: PublicEngineId[]
+      timeoutMs: number
+      userAgent: string
+      softDeadlineMs: number
+      hardDeadlineMs: number
+      maxRetries: number
+      retryDelayMs: number
+      failureCooldownMs: number
+      engineBackoffMs: number
+      maxEngineBackoffMs: number
+      relaxPositiveConstraints: boolean
+      maxConcurrentPerEngine: number
+    }
+    const state: LiveState = {
+      engines: ['duckduckgo'],
+      timeoutMs: 1000,
+      userAgent: 'test-agent',
+      softDeadlineMs: 500,
+      hardDeadlineMs: 1000,
+      maxRetries: 0,
+      retryDelayMs: 10,
+      failureCooldownMs: 0,
+      engineBackoffMs: 0,
+      maxEngineBackoffMs: 0,
+      relaxPositiveConstraints: false,
+      maxConcurrentPerEngine: 1,
+    }
+    const config: publicPlugin.Config = {
+      engines: { get: () => state.engines },
+      timeoutMs: { get: () => state.timeoutMs },
+      userAgent: { get: () => state.userAgent },
+      softDeadlineMs: { get: () => state.softDeadlineMs },
+      hardDeadlineMs: { get: () => state.hardDeadlineMs },
+      maxRetries: { get: () => state.maxRetries },
+      retryDelayMs: { get: () => state.retryDelayMs },
+      failureCooldownMs: { get: () => state.failureCooldownMs },
+      engineBackoffMs: { get: () => state.engineBackoffMs },
+      maxEngineBackoffMs: { get: () => state.maxEngineBackoffMs },
+      relaxPositiveConstraints: { get: () => state.relaxPositiveConstraints },
+      maxConcurrentPerEngine: { get: () => state.maxConcurrentPerEngine },
+    }
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input)
+      calls.push(url)
+      if (url.includes('duckduckgo.com') || url.includes('mojeek.com')) await delay(150)
+      return new Response('<html><body>No results found.</body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      })
+    }))
+
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const fiber = await ctx.plugin({
+      inject: publicPlugin.inject,
+      apply: (pluginCtx) => { publicPlugin.apply(pluginCtx, config) },
+    })
+    try {
+      const first = ctx.web.search({ query: 'first' })
+      await delay(20)
+      state.engines = ['startpage']
+      fiber.ctx.emit('loader/volatile-update', [['engines']])
+      const second = ctx.web.search({ query: 'second' })
+      const [firstResult, secondResult] = await Promise.allSettled([first, second])
+      expect(firstResult.status).toBe('fulfilled')
+      expect(secondResult.status).toBe('fulfilled')
+      expect(calls.some(url => url.includes('duckduckgo.com'))).toBe(true)
+      expect(calls.some(url => url.includes('startpage.com'))).toBe(true)
+    } finally {
+      await fiber.dispose()
+    }
   })
 
   it('preserves the browser service receiver during challenge escalation', async () => {
