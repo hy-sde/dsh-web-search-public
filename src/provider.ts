@@ -571,10 +571,13 @@ export class PublicSearchProvider implements WebSearchProvider {
           const substantive = error.failures.length > 0 || error.skipped.length > 0
             || error.hardFailed.length > 0 || error.softFailed.length > 0
           if (substantive) lastFailure = error
-          const budgetLeft = Date.now() < deadlineAt
-          if (error.softFailed.length > 0 && attempt < this.maxRetries && budgetLeft) {
-            const remaining = Math.max(0, deadlineAt - Date.now())
-            await sleep(Math.min(this.retryDelayMs * 2 ** attempt, remaining), signal)
+          const remaining = Math.max(0, deadlineAt - Date.now())
+          const delay = this.retryDelayMs * 2 ** attempt
+          // Only sleep when the backoff fits inside the remaining budget. If
+          // the delay would outlive the deadline, finalize the last
+          // substantive attempt instead of racing a zero-budget retry.
+          if (error.softFailed.length > 0 && attempt < this.maxRetries && remaining > delay) {
+            await sleep(delay, signal)
             continue
           }
           // Retry budget exhausted (or no retryable cause): finalize the last
