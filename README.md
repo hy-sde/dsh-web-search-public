@@ -4,23 +4,39 @@
 
 ![dsh-web-search-public overview](docs/web-search-public-intro.png)
 
-# dsh-web-search-public — credential-free web search for DeepSeek Harness
+# dsh-web-search-public — credential-free web search + browser for DeepSeek Harness
 
-A zero-API-key web search provider for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
+A zero-API-key web search provider and agentic browser for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 With a single `web_search` call it **fans the query out to all five public engines in
 parallel — Startpage, DuckDuckGo, Ecosia, Google, Mojeek** — and consolidates the answers by
 cross-engine consensus, so a single engine's bot challenge, timeout, or empty page is
 absorbed by the others rather than failing the search — though coverage can shrink, and an
 empty result names which engines contributed and which were blocked. No API keys, no
-accounts, no fetch provider, no setup.
+accounts, no setup.
+
+The same package also provides the host `ctx.browser` service (stealth launch, patchright,
+CDP-attach, and relay backends), the model-facing `browser` tool, and a browser-backed
+`web_fetch` provider (`id: public`, title **Browser fetch**) that follows cross-origin
+redirects, renders JavaScript, and avoids the built-in direct fetcher's frequent 403 and
+redirect failures. The `search-proxy` orchestrator uses that browser as an automatic fallback
+lane when the public search lane fails or is cooling down; browser-only tasks keep using the
+browser tool independently.
+The former `@hy-sde-org/dsh-browser` and `@hy-sde-org/dsh-tool-browser` packages are retired
+and merged here.
 
 | Identity | Value |
 | --- | --- |
 | Package | `@hy-sde-org/dsh-web-search-public` |
-| Plugin id | `web-search-public` |
-| Provider id | `public` |
-| Provider title | `Public web search` |
+| Version | `0.4.0-alpha.1.1` (tracks DSH `0.4.0-alpha.1`; trailing `.N` is the plugin revision) |
+| Plugin rows | `search-proxy`, `browser`, `tool-browser` |
+| Search service / plugin id | `search-proxy` |
+| Search provider id / title | `public` / `Public web search` |
+| Fetch provider id / title | `public` / `Browser fetch` |
 | Engines (fanned out) | `startpage`, `duckduckgo`, `ecosia`, `google`, `mojeek` |
+
+Package versions follow the DeepSeek Harness release they target and append a plugin revision
+suffix: `0.4.0-alpha.1.1` is the first plugin revision for DSH `0.4.0-alpha.1`.
+
 > **Based on [oh-my-pi](https://github.com/can1357/oh-my-pi)** — the credential-free engine
 > scrapers are ported from oh-my-pi’s `web/search/providers`, and the provider is a faithful
 > port of oh-my-pi’s parallel `searchPublicWeb` aggregate (fan-out, soft/hard deadlines,
@@ -80,15 +96,15 @@ registry.
 ### Route C — from a local checkout (validate or hack on the plugin)
 
 ```bash
-git clone git@github.com:hy-sde/dsh-plugins.git
-cd dsh-plugins/dsh-web-search-public
-pnpm install
-PACKAGE_TARBALL="$(pnpm pack | tail -n 1)"
+git clone https://github.com/hy-sde/dsh-web-search-public.git
+cd dsh-web-search-public
+npm ci
+PACKAGE_TARBALL="$(npm pack | tail -n 1)"
 dsh plugin --profile web add "$PWD/$PACKAGE_TARBALL"
-cd ../..
+cd ..
 ```
 
-`pnpm pack` runs the normal `prepack` build and produces a tarball containing `dist/`.
+`npm pack` runs the normal `prepack` build and produces a tarball containing `dist/`.
 
 ### Pin the search provider
 
@@ -107,22 +123,26 @@ Pin the installed provider after installing:
 1. Open **Plugins** → **Built-in plugin settings** → **Web search and fetch**.
 2. Under **Web search provider**, choose **Public web search** (provider id `public`) instead of
    **Automatic**.
-3. Save. The selection is a volatile `web` setting and applies to the next search without a
-   restart; reload the page and reopen the card to confirm the menu still shows **Public web
-   search**.
+3. For `web_fetch`, under **Web fetch provider**, choose **Browser fetch** (provider id `public`)
+   instead of **Direct fetch**. Pages then open through the bundled stealth browser, which
+   follows redirects, renders JavaScript, and avoids the direct fetcher's 403/redirect failures.
+4. Save. Both selections are volatile `web` settings and apply to the next search/fetch without
+   a restart; reload the page and reopen the card to confirm the menus still show **Public web
+   search** and **Browser fetch**.
 
-Alternatively, pin it in the profile patch. A patch replaces the target row's whole `config`, so
-keep the fetch provider the base bundle sets:
+Alternatively, pin both in the profile patch. A patch replaces the target row's whole `config`,
+so keep the other fields the base bundle sets:
 
 ```yaml
 - id: web
   config:
     searchProvider: public
-    fetchProvider: http
+    fetchProvider: public
 ```
 
 Use either the settings page or the profile patch; the settings page keeps the rest of the `web`
-row intact.
+row intact. The plain direct fetcher remains registered as provider `http` and can be selected
+again at any time; the browser fetch provider requires the bundled `browser` row to be enabled.
 
 ### Verify the install and selection
 
@@ -133,11 +153,15 @@ row intact.
    DSH_HOME="$HOME/.dsh-stock" pnpm dsh --profile web --dump-config
    ```
 
-   The tree must contain the inserted row:
+   The tree must contain the inserted rows:
 
    ```yaml
-   - id: web-search-public-npm
+   - id: search-proxy
      name: '@hy-sde-org/dsh-web-search-public'
+   - id: browser
+     name: '@hy-sde-org/dsh-web-search-public/browser'
+   - id: tool-browser
+     name: '@hy-sde-org/dsh-web-search-public/tool-browser'
    ```
 
    On harnesses that ship a bundled `web-search-public` row, that row is disabled. DSH
@@ -148,7 +172,8 @@ row intact.
    fetch**. The **Web search provider** menu must show **Public web search** with the description
    "No API key or account is needed; results are consensus-merged from public search engines, and
    coverage can drop when an engine rate-limits or challenges requests.", not **Automatic** or a
-   DeepSeek provider.
+   DeepSeek provider. The **Web fetch provider** menu must show **Browser fetch** when
+   `fetchProvider` is pinned to `public`.
 
 3. **Serving a search.** Start a new session and ask the agent to run `web_search`. With
    `searchProvider` pinned to `public`, the seam cannot fall back to a built-in provider: if the
@@ -157,14 +182,21 @@ row intact.
    successful search contacts the public engines and never the DeepSeek API endpoint, and returns
    merged sources (plus optional coverage notices) with no synthesized answer `content`.
 
+4. **Serving a fetch.** Ask the agent to run `web_fetch` on a page that needs redirects or
+   JavaScript (or that returns 403 to a direct client). With `fetchProvider` pinned to `public`,
+   the page is loaded in the bundled scratch browser and returned as rendered Markdown; the
+   browser row must be enabled.
+
 ### Manage settings from the Web UI
 
 The package ships a browser half (`src/client/index.ts`, built to `dist/client.js` and served
-through `dsh.client`). It registers **Public web search** in **Settings** and adds a **Configure**
-control on the plugin's row on the **Plugins** page. Both open the same live settings page:
+through `dsh.client`). It registers **Public web search** and **Browser** in **Settings** and adds
+**Configure** controls on the plugin rows on the **Plugins** page. The **Public web search** page
+covers the search-proxy settings:
 
 - **Search engines**: toggle Startpage, DuckDuckGo, Ecosia, Google, and Mojeek (at least one).
-- **Aggregate deadlines**: per-engine timeout, soft deadline, hard deadline.
+- **Aggregate deadlines**: per-engine timeout, soft deadline, hard deadline, public lane deadline.
+- **Browser fallback**: enable/disable the browser fallback lane and set its timeout.
 - **Retries and circuit breaker**: max retries, retry delay, failure cooldown, engine backoff, max
   engine backoff, max concurrency per engine.
 - **Result output**: max snippet characters.
@@ -176,6 +208,32 @@ changes** persists only changed fields as profile-patch overrides; **Reset overr
 overrides back to inherited/default values. New searches use the updated configuration immediately;
 in-flight searches finish on the previous provider instance. A cross-field-invalid live value is
 ignored with a Host warning while the previous provider stays active.
+
+### Update the plugin from the Web UI
+
+The **Public web search** settings page includes a **Plugin updates** card. It shows the running
+and installed versions, checks the npm registry for newer releases, and installs a newer compatible
+version without leaving DSH:
+
+- On DSH builds that expose `pluginManager.listVersions` / `pluginManager.updateBundle` (the
+  `0.4.0-alpha.1` line), the card uses DSH's own plugin manager: it checks compatibility and
+  rollback, and applies the update live when HMR is enabled or reports **restart DSH to finish**
+  when it is not.
+- On older DSH builds without those methods, the card falls back to the running profile's package
+  manager (`pnpm add @hy-sde-org/dsh-web-search-public@<version> --save-exact`) and reports that a
+  restart is required.
+- Local `file:` / `link:` / Git pins are never overwritten; the card reports that the plugin was
+  installed from a local source and must be updated through that source.
+- The card only talks to the owner-only Host route `/api/dsh-web-search-public/update`; reading
+  status performs no network I/O. **Check for updates** queries the registry, and **Update to
+  vX** installs the selected newer version.
+
+The **Browser** settings page has a separate **Patchright setup** card that checks the npm
+registry for newer `patchright` releases and offers **Update to vX**; upgrading downloads the
+matching Chromium build and asks for a DSH restart.
+
+If HMR reloads the plugin while an update request is in flight, the response may be interrupted;
+reload the settings page to see the new installed version.
 
 ### Run
 
@@ -193,8 +251,8 @@ dsh plugin --profile web remove @hy-sde-org/dsh-web-search-public
 ```
 
 > **Already shipped?** If your harness checkout already mounts `web-search-public` in its base
-> bundle, the patch disables that row and mounts this package under a distinct row id
-> (`web-search-public-npm`), so the provider id `public` is registered exactly once.
+> bundle, the patch disables that row and mounts this package under the distinct `search-proxy`
+> row id, so the provider id `public` is registered exactly once.
 
 ## What the bundle does
 
@@ -203,9 +261,14 @@ installs it and applies its patch layer to the profile:
 
 1. disables the bundled `web-search-public` row when the harness ships one (a no-op patch on
    harnesses without it),
-2. inserts this package as the `web-search-public-npm` plugin row, and
-3. declares the browser half (`dsh.client` + `./client` export), which registers the management
-   page while the row is enabled.
+2. inserts the `search-proxy` search row plus the independent `browser` service row and
+   `tool-browser` tool row, and
+3. declares the browser half (`dsh.client` + `./client` export), which registers both the
+   **Public web search** and **Browser** management pages while the rows are enabled.
+
+The `browser` and `tool-browser` rows are not gated on search: browser-only tasks keep the
+`ctx.browser` service and `browser` tool whether or not a search runs. Disabling just the
+`search-proxy` row leaves the browser rows active.
 
 The patch does not rewrite the `web` row. Existing `searchProvider` and `fetchProvider`
 choices remain intact; the bundle registers provider id `public` with title **Public web
@@ -218,8 +281,9 @@ are usable. Pin the provider as described in [Pin the search provider](#pin-the-
 The keyed DeepSeek route (`web-search-deepseek`, provider id `deepseek-official`) is not
 disabled. Deployments that prefer it keep `web.searchProvider: deepseek-official` (or leave
 Automatic on a DeepSeek model route) and provide the `DEEPSEEK_API_KEY` credential. This bundle
-mounts no fetch provider and changes no `tool-web` settings; whether the model can fetch
-arbitrary URLs is decided by the profile's fetch provider and `tool-web` row.
+registers a browser-backed fetch provider (`id: public`, title **Browser fetch**) in
+`ctx.web`'s fetch map; `web.fetchProvider` still selects which fetch provider `web_fetch` uses,
+and `tool-web` settings are unchanged.
 
 ## How the fan-out works
 
@@ -310,6 +374,63 @@ and `url` response fields before parsing. A missing browser keeps the original c
 transport classification; an incompatible response is an `invalidResponse` engine failure.
 `timeoutMs` (default 30 s) is the per-engine budget covering fetch and browser steps.
 
+### Browser fallback lane (search-proxy)
+
+When `browserFallback` is enabled (default) and the public lane fails with
+`WEB_PROVIDER_ERROR` — including a fast-fail inside the all-failed cooldown — `search-proxy`
+runs a second lane that loads the same engine search pages through `ctx.browser` directly
+with the plain fetch skipped. The fallback:
+
+- is skipped for caller aborts, accepted no-results pages, missing browser services, or when
+  the overall deadline is already exhausted;
+- shares the overall `hardDeadlineMs` budget: the public lane is capped by
+  `publicDeadlineMs` (default 20 s) so a hung public fan-out leaves room for the fallback, and
+  the fallback lane is capped by `browserFallbackTimeoutMs` (default 20 s) and the remaining
+  overall budget;
+- has its own health state, so a public-lane cooldown does not block the browser lane;
+- returns its sources with a notice naming the fallback, or combines both lane errors into one
+  `WEB_PROVIDER_ERROR` when both fail.
+
+The browser fallback uses a dedicated scratch browser context (`WEB_SCRAPE_CWD`), so it never
+disturbs tabs owned by the model-facing `browser` tool or the user's relay/attach browser.
+
+### Browser fetch for `web_fetch`
+
+The built-in `http` fetch provider uses undici with a product User-Agent, follows only
+same-origin redirects up to five hops, and does not execute JavaScript, which causes many
+403s, redirect-limit errors, and empty modern pages. The `search-proxy` row also registers
+`BrowserFetchProvider` in `ctx.web`'s fetch provider map under id `public`:
+
+- It drives `ctx.browser.fetchPageHtml` in the dedicated scratch browser (stealth launch or
+  patchright, never the user's relay/attach browser or the `browser` tool's tabs), so
+  cross-origin redirects are followed and pages render like a normal browser.
+- Navigation waits for `domcontentloaded` plus a bounded 5 s best-effort `load` wait; scripts,
+  styles, and other inert markup are stripped before the rendered HTML is returned to
+  `dsh-tool-web`, which converts it to Markdown and enforces its 200 k output cap.
+- Results keep the standard `WebFetchResult` shape (`url` is the final URL, `statusCode` the
+  navigation status, `body.kind` = `html`) and map Chrome network failures onto the standard
+  `WEB_FETCH_*` error codes (`WEB_FETCH_TIMEOUT` for navigation timeouts, `WEB_ABORTED` for
+  caller cancellation, `WEB_PROVIDER_ERROR` when the browser row is missing).
+- Set `web.fetchProvider: public` (or choose **Browser fetch** on the Web search and fetch
+  page) to use it. Leave `fetchProvider: http` for plain JSON/text/intranet fetches or when
+  no browser should run.
+
+The browser fetch provider keeps the scratch browser context alive between calls, so cookies
+and storage from fetched pages may persist and later fetches are faster after the first
+launch. Plain direct fetch remains available as provider `http`.
+
+### Browser service and `browser` tool
+
+The `browser` row provides `ctx.browser`: stealth-launched Chrome, optional patchright,
+CDP-attach, and the relay + companion extension for the user's own tabs. The `tool-browser`
+row registers the model-facing `browser` tool (`open`, `run`, `state`, `click`, `type`,
+`screenshot`, `close`) and the `browser:tools` prompt section. The Settings → Browser page's
+**Patchright setup** card also checks the npm registry and offers **Update to vX** when a newer
+patchright release exists; upgrading downloads the matching Chromium build and asks for a DSH
+restart. See [docs/browser.md](docs/browser.md) for backends, configuration (`browserPath`,
+`usePatch`, `patchOptions`, `headless`, `viewport`, `relayUrl`, `relayToken`, `timeoutMs`), and
+the Settings → Browser page.
+
 ## Configuration
 
 All options are optional; constants fill the defaults. Configure via the plugin row’s
@@ -320,7 +441,10 @@ All options are optional; constants fill the defaults. Configure via the plugin 
 | `engines` | `startpage, duckduckgo, ecosia, google, mojeek` | engine ids the fan-out races; this order is the tiebreak for consensus ties; unlisted engines stay disabled; an explicit empty array is rejected at activation — omit the key for the default set |
 | `timeoutMs` | `30000` | per-engine transport timeout (ms): bounds one engine even if it ignores aggregate cancellation; browser-backed engines may spend it on fetch → browser escalation, so the default is 30 s |
 | `softDeadlineMs` | `5000` | soft aggregate deadline — return as soon as all engines settled or this passes with ≥1 success |
-| `hardDeadlineMs` | `30000` | hard aggregate deadline — the overall budget across retries and their backoff; past it the call returns whatever it has, even nothing; must be ≥ `softDeadlineMs` |
+| `hardDeadlineMs` | `30000` | hard aggregate deadline — the overall budget across both search lanes, retries, and their backoff; past it the call returns whatever it has, even nothing; must be ≥ `softDeadlineMs` |
+| `publicDeadlineMs` | `20000` | upper bound for the public-engine lane before the browser fallback can run; capped by `hardDeadlineMs` |
+| `browserFallback` | `true` | enable the browser-only fallback lane when the public lane fails or is cooling down; requires the `browser` row |
+| `browserFallbackTimeoutMs` | `20000` | time budget for the browser fallback lane; capped by the remaining `hardDeadlineMs` |
 | `maxRetries` | `1` | retries for the all-engines-failed aggregate when at least one engine died from a *retryable* transport failure (HTTP 5xx, a timeout, or a network fetch failure). Each retry re-runs the whole fan-out after a backoff, so a short engine throttle that strips the first attempt still yields results. `0` disables retrying. Hard blocks (HTTP 4xx) are never retried — they open that engine’s circuit breaker — and a pure all-`no results` aggregate is query-level and never retried. |
 | `retryDelayMs` | `2000` | base delay before retry #1 (ms); doubles on each subsequent attempt. |
 | `failureCooldownMs` | `300000` | fast-fail window (ms) after an all-engines-down failure (retry exhausted, or every engine hard-blocked/tripped): searches in this window return a clear `retry in about Ns` error instead of re-blasting engines that just throttled us (which would deepen the block). `0` disables the window. |
@@ -332,13 +456,16 @@ All options are optional; constants fill the defaults. Configure via the plugin 
 | `userAgent` | current stable Chrome major (derived from the four-week release cadence) | User-Agent sent to the engines (deliberately not the product UA) |
 
 ```yaml
-- id: web-search-public-npm
+- id: search-proxy
   name: '@hy-sde-org/dsh-web-search-public'
   config:
     engines: [startpage, duckduckgo, google, mojeek]   # drop Ecosia, reorder
     timeoutMs: 30000
     softDeadlineMs: 4000
     hardDeadlineMs: 25000
+    publicDeadlineMs: 15000
+    browserFallback: true
+    browserFallbackTimeoutMs: 15000
     maxRetries: 1
     retryDelayMs: 2000
     failureCooldownMs: 300000
@@ -360,12 +487,12 @@ Search failures use the web seam’s `WEB_*` codes:
 | Code | Meaning |
 | --- | --- |
 | `WEB_PROVIDER_ERROR` | every engine failed; message lists `id: reason; …` |
-
-A rate-limited all-failed aggregate (transport signature, retries exhausted) surfaces the
-same `WEB_PROVIDER_ERROR` with `public search engines are rate limited (…); retry in about Ns`.
 | `WEB_ABORTED` | caller aborted mid-search |
 | `WEB_PROVIDER_CONFIGURED_UNAVAILABLE` | configured provider not available |
 | `WEB_PROVIDER_CONFIGURED_MISSING` | configured provider id not registered |
+
+A rate-limited all-failed aggregate (transport signature, retries exhausted) surfaces the
+same `WEB_PROVIDER_ERROR` with `public search engines are rate limited (…); retry in about Ns`.
 
 ## Privacy and security notes
 
@@ -381,11 +508,15 @@ same `WEB_PROVIDER_ERROR` with `public search engines are rate limited (…); re
   may add navigation, redirects, and subresource requests. See [docs/operations.md](docs/operations.md).
 - **Responses are bounded.** Plain-fetch HTML is limited to 2 MiB before parsing; browser
   escalation rejects rendered HTML above 2 Mi characters.
-- **No fetch provider of our own.** This bundle mounts no fetch provider and changes no
-  `tool-web` settings. Browser escalation is a host-service call inside `web_search`; it does
-  not require the model-facing `browser` tool to be mounted.
+- **Fetch provider is opt-in via `web.fetchProvider`.** This bundle registers a
+  browser-backed fetch provider under id `public` but changes no `tool-web` settings and does
+  not override `web.fetchProvider`; choose `public` or keep `http`. Browser escalation, the
+  search fallback lane, and browser fetch are host-service calls into the bundled `ctx.browser`
+  scratch browser; the bundled `browser` tool is independent and can be used on its own for
+  browser-only tasks.
 - **Redirect policy is per transport.** Plain-fetch legs use `redirect: "error"`. Browser
-  escalation navigates like a browser and may follow redirects.
+  escalation and the browser fetch provider navigate like a browser and follow redirects
+  (cross-origin included) up to the browser's own limit.
 - **Challenges are expected.** Recognized challenge pages produce structured failures.
   Unrecognized HTTP-200 pages are retryable failures rather than false no-results answers.
 
@@ -395,13 +526,15 @@ same `WEB_PROVIDER_ERROR` with `public search engines are rate limited (…); re
 | --- | --- |
 | Node.js | 22.19 or newer |
 | DeepSeek Harness | `0.3.0-rc.4` or `0.4.0-alpha.1` (`@deepseek-ai/dsh-web` `^0.3.0-rc.4` / `^0.4.0-alpha.1`, `@deepseek-ai/cordis` `~4.2.1` / `~4.2.2-alpha.3`) |
-| Seam | `ctx.web` `WebSearchProvider` (no API key, no fetch provider) |
+| Seam | `ctx.web` `WebSearchProvider` + `WebFetchProvider` (browser-backed, no API key), `ctx.browser` service, `browser` tool |
+| Browser deps | `playwright-core` (bundled), optional `patchright` peer (`>=1.49.0`) |
 
-The provider implements only `WebSearchProvider`; `@deepseek-ai/dsh-tool-web` owns the
-model-facing tool. The published `dsh-tool-web@0.3.0-rc.4` forwards query and result count but
-does not forward `recency` or render `WebSearchResult.notices`. Programmatic `ctx.web` callers
-still receive both fields. Harness builds whose tool supports these fields expose them to the
-model without a plugin change.
+The `search-proxy` plugin registers provider id `public` with `ctx.web` and exposes the
+`search-proxy` service; `@deepseek-ai/dsh-tool-web` owns the model-facing `web_search` tool.
+The published `dsh-tool-web@0.3.0-rc.4` forwards query and result count but does not forward
+`recency` or render `WebSearchResult.notices`. Programmatic `ctx.web` callers still receive
+both fields. Harness builds whose tool supports these fields expose them to the model without
+a plugin change.
 
 ## Development
 
@@ -413,13 +546,14 @@ npm run build
 npm pack --dry-run
 ```
 
-`npm run build` emits the Host ESM output (`dist/index.js`) and the browser bundle
-(`dist/client.js`) in the DSH lazy-CJS module-loader format; `npm run check` typechecks both
-faces. The default suite runs parser and provider contract tests against fixture HTML (no network),
-including the fan-out, consensus merge, deadline behavior, and live config swap. For live-network validation of
-the scrapers against current engine markup, run the opt-in real test — it exercises
-Startpage, DuckDuckGo, and Mojeek for organic results and verifies bot-challenged engines
-(Ecosia/Google) degrade instead of crashing:
+`npm run build` emits the Host ESM output (`dist/index.js`, `dist/browser/`, `dist/tool-browser/`)
+and the browser bundle (`dist/client.js`) in the DSH lazy-CJS module-loader format; `npm run check`
+typechecks both faces. The default suite runs parser, provider, search-proxy fallback, browser
+service/relay/stealth/client, and browser-tool tests against fixture HTML and fake browser probes
+(no network); real-Chrome integration tests skip when no Chrome executable is available. For
+live-network validation of the scrapers against current engine markup, run the opt-in real test —
+it exercises Startpage, DuckDuckGo, and Mojeek for organic results and verifies bot-challenged
+engines (Ecosia/Google) degrade instead of crashing:
 
 ```bash
 DSH_WEB_SEARCH_REAL_E2E=1 npm run test:real
@@ -431,10 +565,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the release checklist and design cons
 ## License and attribution
 
 This package is licensed MIT — the same license as its upstream
-[oh-my-pi](https://github.com/can1357/oh-my-pi). The credential-free engine scrapers and the
-parallel `searchPublicWeb` aggregate design are ported from oh-my-pi (MIT License, © Mario
-Zechner 2025, © Can Bölük 2025-2026); the upstream copyright holders are recorded in LICENSE
-next to this package’s own notice, and the upstream notice text is reproduced in full in
+[oh-my-pi](https://github.com/can1357/oh-my-pi). The credential-free engine scrapers, the
+parallel `searchPublicWeb` aggregate design, the browser service (stealth, relay bridge,
+backends), and the `browser` tool surface are ported from oh-my-pi (MIT License, © Mario
+Zechner 2025, © Can Bölük 2025-2026). The ARIA snapshot bundle is derived from Playwright
+(Apache-2.0, Microsoft). The upstream copyright holders are recorded in LICENSE next to this
+package’s own notice, and the upstream notice text is reproduced in full in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 This plugin is a separate installable package; the harness remains the property of its own

@@ -485,6 +485,27 @@ export class PublicSearchProvider implements WebSearchProvider {
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
+    return this.runSearch(request, signal)
+  }
+
+  /**
+   * Run one search with an upper bound on the total budget (ms). Used by the
+   * search-proxy orchestrator to fit the public and browser-fallback lanes
+   * under one overall deadline without rebuilding the provider per request.
+   */
+  async searchWithin(
+    request: WebSearchRequest,
+    signal: AbortSignal | undefined,
+    budgetMs: number,
+  ): Promise<WebSearchResult> {
+    return this.runSearch(request, signal, budgetMs)
+  }
+
+  private async runSearch(
+    request: WebSearchRequest,
+    signal?: AbortSignal,
+    budgetMs?: number,
+  ): Promise<WebSearchResult> {
     if (this.disposed) {
       throw new WebError('public web search provider disposed', 'WEB_PROVIDER_UNAVAILABLE')
     }
@@ -512,7 +533,7 @@ export class PublicSearchProvider implements WebSearchProvider {
     // the same canonical operator view and structured recency value.
     const normalized = normalizePublicSearchRequest(request)
     const searchSignal = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal
-    const run = this.searchAll(normalized, searchSignal)
+    const run = this.searchAll(normalized, searchSignal, budgetMs)
     const tracked = run.finally(() => {
       this.active.delete(tracked)
     })
@@ -528,8 +549,15 @@ export class PublicSearchProvider implements WebSearchProvider {
    * and the backoff sleep is bounded by it — a slow first attempt leaves the
    * retry only what is left, and an exhausted budget skips the retry entirely.
    */
-  private async searchAll(request: NormalizedPublicSearchRequest, signal: AbortSignal): Promise<WebSearchResult> {
-    const hardMs = this.options.hardDeadlineMs ?? HARD_DEADLINE_MS
+  private async searchAll(
+    request: NormalizedPublicSearchRequest,
+    signal: AbortSignal,
+    budgetMs?: number,
+  ): Promise<WebSearchResult> {
+    const configuredHardMs = this.options.hardDeadlineMs ?? HARD_DEADLINE_MS
+    const hardMs = budgetMs === undefined
+      ? configuredHardMs
+      : Math.min(configuredHardMs, Math.max(0, budgetMs))
     const deadlineAt = Date.now() + hardMs
     // Last substantive all-failed record (one with real engine evidence).
     // A bare deadline-exhaustion record must not erase its breaker/cooldown

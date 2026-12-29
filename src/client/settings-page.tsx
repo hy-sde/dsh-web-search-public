@@ -5,6 +5,7 @@
  */
 
 import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react'
+import { PluginUpdateCard } from './plugin-update-card.tsx'
 
 /** Resolved form values for the plugin row's live Config fields. */
 export interface WebSearchConfig {
@@ -13,6 +14,9 @@ export interface WebSearchConfig {
   userAgent: string
   softDeadlineMs: number
   hardDeadlineMs: number
+  publicDeadlineMs: number
+  browserFallback: boolean
+  browserFallbackTimeoutMs: number
   maxRetries: number
   retryDelayMs: number
   failureCooldownMs: number
@@ -67,6 +71,8 @@ type NumericKey =
   | 'timeoutMs'
   | 'softDeadlineMs'
   | 'hardDeadlineMs'
+  | 'publicDeadlineMs'
+  | 'browserFallbackTimeoutMs'
   | 'maxRetries'
   | 'retryDelayMs'
   | 'failureCooldownMs'
@@ -98,7 +104,22 @@ const DEADLINE_FIELDS: readonly NumericSpec[] = [
   {
     key: 'hardDeadlineMs',
     label: 'Hard deadline (ms)',
-    hint: 'Overall budget across retries and backoff. Must be at least the soft deadline.',
+    hint: 'Overall budget across both search lanes, retries, and backoff. Must be at least the soft deadline.',
+    min: 1,
+  },
+  {
+    key: 'publicDeadlineMs',
+    label: 'Public lane deadline (ms)',
+    hint: 'Upper bound for the public-engine lane before the browser fallback can run. The hard deadline still caps it.',
+    min: 1,
+  },
+]
+
+const FALLBACK_FIELDS: readonly NumericSpec[] = [
+  {
+    key: 'browserFallbackTimeoutMs',
+    label: 'Browser fallback timeout (ms)',
+    hint: 'Time budget for the browser-only fallback lane after the public lane fails. The remaining hard deadline caps it.',
     min: 1,
   },
 ]
@@ -151,7 +172,7 @@ const OUTPUT_FIELDS: readonly NumericSpec[] = [
   },
 ]
 
-const ALL_NUMERIC_FIELDS: readonly NumericSpec[] = [...DEADLINE_FIELDS, ...RETRY_FIELDS, ...OUTPUT_FIELDS]
+const ALL_NUMERIC_FIELDS: readonly NumericSpec[] = [...DEADLINE_FIELDS, ...FALLBACK_FIELDS, ...RETRY_FIELDS, ...OUTPUT_FIELDS]
 
 const FIELD_KEYS: readonly (keyof WebSearchConfig)[] = [
   'engines',
@@ -159,6 +180,9 @@ const FIELD_KEYS: readonly (keyof WebSearchConfig)[] = [
   'timeoutMs',
   'softDeadlineMs',
   'hardDeadlineMs',
+  'publicDeadlineMs',
+  'browserFallback',
+  'browserFallbackTimeoutMs',
   'maxRetries',
   'retryDelayMs',
   'failureCooldownMs',
@@ -173,9 +197,12 @@ interface Draft {
   engines: string[]
   userAgent: string
   relaxPositiveConstraints: boolean
+  browserFallback: boolean
   timeoutMs: string
   softDeadlineMs: string
   hardDeadlineMs: string
+  publicDeadlineMs: string
+  browserFallbackTimeoutMs: string
   maxRetries: string
   retryDelayMs: string
   failureCooldownMs: string
@@ -195,9 +222,12 @@ function toDraft(value: WebSearchConfig): Draft {
     engines: [...value.engines],
     userAgent: value.userAgent,
     relaxPositiveConstraints: value.relaxPositiveConstraints,
+    browserFallback: value.browserFallback,
     timeoutMs: String(value.timeoutMs),
     softDeadlineMs: String(value.softDeadlineMs),
     hardDeadlineMs: String(value.hardDeadlineMs),
+    publicDeadlineMs: String(value.publicDeadlineMs),
+    browserFallbackTimeoutMs: String(value.browserFallbackTimeoutMs),
     maxRetries: String(value.maxRetries),
     retryDelayMs: String(value.retryDelayMs),
     failureCooldownMs: String(value.failureCooldownMs),
@@ -249,9 +279,12 @@ function validate(draft: Draft): Validation {
       engines: [...draft.engines],
       userAgent: draft.userAgent.trim(),
       relaxPositiveConstraints: draft.relaxPositiveConstraints,
+      browserFallback: draft.browserFallback,
       timeoutMs: numbers.timeoutMs,
       softDeadlineMs: numbers.softDeadlineMs,
       hardDeadlineMs: numbers.hardDeadlineMs,
+      publicDeadlineMs: numbers.publicDeadlineMs,
+      browserFallbackTimeoutMs: numbers.browserFallbackTimeoutMs,
       maxRetries: numbers.maxRetries,
       retryDelayMs: numbers.retryDelayMs,
       failureCooldownMs: numbers.failureCooldownMs,
@@ -498,6 +531,7 @@ export function WebSearchSettingsPage({ form }: WebSearchSettingsPageProps) {
         <section className="dsh-wsp-card" role="status">
           <p>This profile does not expose the web-search-public configuration form. Ensure the plugin is installed and enabled.</p>
         </section>
+        <PluginUpdateCard />
       </div>
     )
   }
@@ -585,6 +619,28 @@ export function WebSearchSettingsPage({ form }: WebSearchSettingsPageProps) {
         </div>
       </section>
 
+      <section className="dsh-wsp-card" aria-labelledby={`${baseId}-fallback`}>
+        <h3 id={`${baseId}-fallback`}>Browser fallback</h3>
+        <label className="dsh-wsp-check dsh-wsp-check-wide">
+          <input
+            type="checkbox"
+            checked={draft.browserFallback}
+            disabled={!editable}
+            onChange={(event) => { setField('browserFallback', event.target.checked) }}
+          />
+          <span>
+            <strong>Fall back to the host browser when public search fails</strong>
+            <span className="dsh-wsp-hint">
+              When every public engine fails (or the public lane is cooling down), retry through the mounted
+              ctx.browser service. Requires the browser row to be enabled.
+            </span>
+          </span>
+        </label>
+        <div className="dsh-wsp-fields">
+          {FALLBACK_FIELDS.map(renderNumericField)}
+        </div>
+      </section>
+
       <section className="dsh-wsp-card" aria-labelledby={`${baseId}-retries`}>
         <h3 id={`${baseId}-retries`}>Retries and circuit breaker</h3>
         <div className="dsh-wsp-fields">
@@ -646,6 +702,8 @@ export function WebSearchSettingsPage({ form }: WebSearchSettingsPageProps) {
           {busy ? 'Saving…' : 'Save changes'}
         </button>
       </div>
+
+      <PluginUpdateCard />
     </div>
   )
 }

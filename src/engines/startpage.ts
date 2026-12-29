@@ -50,7 +50,11 @@ export class StartpageEngine implements PublicEngine {
   readonly id: PublicEngineId = 'startpage'
   readonly querySyntax = GOOGLE_QUERY_SYNTAX
 
-  constructor(private readonly userAgent: string, private readonly scraper?: PageScraper) {}
+  constructor(
+    private readonly userAgent: string,
+    private readonly scraper?: PageScraper,
+    private readonly browserOnly = false,
+  ) {}
 
   async search(request: PublicSearchRequest, signal?: AbortSignal): Promise<WebSearchSource[]> {
     const query = formatScraperQuery(request.query, request.parsedQuery)
@@ -60,50 +64,57 @@ export class StartpageEngine implements PublicEngine {
     fallbackUrl.searchParams.set('lang', 'english')
     if (withDate !== undefined) fallbackUrl.searchParams.set('with_date', withDate)
 
-    // Best effort: any failure on the homepage handshake (network, non-OK,
-    // challenge shell, markup drift) falls back to a direct GET search.
-    let hidden: Record<string, string> = {}
-    try {
-      const home = await fetchHtml({ url: HOME_URL, userAgent: this.userAgent, signal })
-      if (isOkStatus(home.status)) hidden = collectHiddenInputs(home.html)
-    } catch (error) {
-      if (signal?.aborted) throw error
-    }
-
     let page: ClassifiablePage
-    if (hidden.sc !== undefined) {
-      const form = new URLSearchParams({
-        ...hidden,
-        query,
-        lang: 'english',
-      })
-      if (withDate !== undefined) form.set('with_date', withDate)
-      try {
-        page = await fetchHtml({
-          url: SEARCH_URL,
-          method: 'POST',
-          body: form.toString(),
-          userAgent: this.userAgent,
-          signal,
-        })
-      } catch (error) {
-        if (signal?.aborted || this.scraper === undefined) throw error
-        page = await this.escalateOrThrow(error, fallbackUrl.href, this.scraper, signal)
+    if (this.browserOnly) {
+      if (this.scraper === undefined) {
+        throw new BrowserUnavailableError('browser search unavailable: the browser service is not mounted')
       }
+      page = await this.escalate(fallbackUrl.href, signal, this.scraper)
     } else {
+      // Best effort: any failure on the homepage handshake (network, non-OK,
+      // challenge shell, markup drift) falls back to a direct GET search.
+      let hidden: Record<string, string> = {}
       try {
-        page = await fetchHtml({ url: fallbackUrl.href, userAgent: this.userAgent, signal })
+        const home = await fetchHtml({ url: HOME_URL, userAgent: this.userAgent, signal })
+        if (isOkStatus(home.status)) hidden = collectHiddenInputs(home.html)
       } catch (error) {
-        if (signal?.aborted || this.scraper === undefined) throw error
-        page = await this.escalateOrThrow(error, fallbackUrl.href, this.scraper, signal)
+        if (signal?.aborted) throw error
       }
-    }
 
-    if (this.scraper !== undefined && (!isOkStatus(page.status) || isBlockedPage(page))) {
-      try {
-        page = await this.escalate(fallbackUrl.href, signal, this.scraper)
-      } catch (error) {
-        if (!(error instanceof BrowserUnavailableError)) throw error
+      if (hidden.sc !== undefined) {
+        const form = new URLSearchParams({
+          ...hidden,
+          query,
+          lang: 'english',
+        })
+        if (withDate !== undefined) form.set('with_date', withDate)
+        try {
+          page = await fetchHtml({
+            url: SEARCH_URL,
+            method: 'POST',
+            body: form.toString(),
+            userAgent: this.userAgent,
+            signal,
+          })
+        } catch (error) {
+          if (signal?.aborted || this.scraper === undefined) throw error
+          page = await this.escalateOrThrow(error, fallbackUrl.href, this.scraper, signal)
+        }
+      } else {
+        try {
+          page = await fetchHtml({ url: fallbackUrl.href, userAgent: this.userAgent, signal })
+        } catch (error) {
+          if (signal?.aborted || this.scraper === undefined) throw error
+          page = await this.escalateOrThrow(error, fallbackUrl.href, this.scraper, signal)
+        }
+      }
+
+      if (this.scraper !== undefined && (!isOkStatus(page.status) || isBlockedPage(page))) {
+        try {
+          page = await this.escalate(fallbackUrl.href, signal, this.scraper)
+        } catch (error) {
+          if (!(error instanceof BrowserUnavailableError)) throw error
+        }
       }
     }
 

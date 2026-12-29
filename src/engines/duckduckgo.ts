@@ -91,7 +91,11 @@ export class DuckDuckGoEngine implements PublicEngine {
   readonly id: PublicEngineId = 'duckduckgo'
   readonly querySyntax = DUCKDUCKGO_QUERY_SYNTAX
 
-  constructor(private readonly userAgent: string, private readonly scraper?: PageScraper) {}
+  constructor(
+    private readonly userAgent: string,
+    private readonly scraper?: PageScraper,
+    private readonly browserOnly = false,
+  ) {}
 
   async search(request: PublicSearchRequest, signal?: AbortSignal): Promise<WebSearchSource[]> {
     const parsedQuery = request.parsedQuery ?? parseSearchQuery(request.query)
@@ -119,23 +123,30 @@ export class DuckDuckGoEngine implements PublicEngine {
         fallbackUrl.searchParams.append(key, value)
       }
       let page: ClassifiablePage
-      try {
-        page = await fetchHtml({
-          url: HTML_ENDPOINT,
-          method: 'POST',
-          body: nextForm.toString(),
-          userAgent: this.userAgent,
-          signal,
-        })
-      } catch (error) {
-        if (signal?.aborted || this.scraper === undefined) throw error
-        page = await this.escalateOrThrow(error, fallbackUrl.href, this.scraper, signal)
-      }
-      if (this.scraper !== undefined && (!isOkStatus(page.status) || isBlockedPage(page))) {
+      if (this.browserOnly) {
+        if (this.scraper === undefined) {
+          throw new BrowserUnavailableError('browser search unavailable: the browser service is not mounted')
+        }
+        page = await this.escalate(fallbackUrl.href, signal, this.scraper)
+      } else {
         try {
-          page = await this.escalate(fallbackUrl.href, signal, this.scraper)
+          page = await fetchHtml({
+            url: HTML_ENDPOINT,
+            method: 'POST',
+            body: nextForm.toString(),
+            userAgent: this.userAgent,
+            signal,
+          })
         } catch (error) {
-          if (!(error instanceof BrowserUnavailableError)) throw error
+          if (signal?.aborted || this.scraper === undefined) throw error
+          page = await this.escalateOrThrow(error, fallbackUrl.href, this.scraper, signal)
+        }
+        if (this.scraper !== undefined && (!isOkStatus(page.status) || isBlockedPage(page))) {
+          try {
+            page = await this.escalate(fallbackUrl.href, signal, this.scraper)
+          } catch (error) {
+            if (!(error instanceof BrowserUnavailableError)) throw error
+          }
         }
       }
       lastHtml = page.html

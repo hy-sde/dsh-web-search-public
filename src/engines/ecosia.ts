@@ -43,13 +43,18 @@ export class EcosiaEngine implements PublicEngine {
   readonly id: PublicEngineId = 'ecosia'
   readonly querySyntax = GOOGLE_QUERY_SYNTAX
 
-  constructor(private readonly userAgent: string, private readonly scraper?: PageScraper) { }
+  constructor(
+    private readonly userAgent: string,
+    private readonly scraper?: PageScraper,
+    private readonly browserOnly = false,
+  ) { }
 
   async search(request: PublicSearchRequest, signal?: AbortSignal): Promise<WebSearchSource[]> {
     const url = `${SEARCH_URL}?${new URLSearchParams({ q: formatScraperQuery(request.query, request.parsedQuery), method: 'index' })}`
     const page = await browserFetch(url, {
       userAgent: this.userAgent,
       ...(signal !== undefined ? { signal } : {}),
+      ...(this.browserOnly ? { browserOnly: true } : {}),
       referer: ECOSIA_HOME_URL,
       ...(this.scraper !== undefined
         ? {

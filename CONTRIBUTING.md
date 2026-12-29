@@ -89,6 +89,27 @@ dsh web --dump-config
 - Preserve the web service contract: providers return all locally parsed sources and the
   consumer enforces `maxResults` and sets `truncated`.
 - Preserve `redirect: "error"` on plain-fetch legs. Browser escalation follows redirects.
-- Preserve the oh-my-pi attribution and its MIT notice ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)) whenever engine or provider code is changed or extended.
+- Preserve the oh-my-pi attribution and its MIT notice ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)) whenever engine, provider, browser, or tool code is changed or extended.
+- Keep the browser rows independent of search: `browser` (`ctx.browser`) and `tool-browser`
+  (`browser` tool + prompt) must mount and work without `search-proxy`, and disabling the
+  `search-proxy` row must leave browser-only tasks functional.
+- Search browser escalation, the `search-proxy` fallback lane, and the browser `web_fetch`
+  provider use only `ctx.browser.fetchPageHtml` and its dedicated scratch context
+  (`WEB_SCRAPE_CWD`); never drive or disturb the model-facing browser tool's tabs, the user's
+  relay tabs, or an attached CDP browser. Browser fetch cleans inert markup in the page and
+  caps rendered HTML before returning it to `ctx.web`.
+- Keep browser tests fixture/probe-based; real-Chrome integration tests must skip cleanly when
+  no Chrome executable is available.
+- Keep `patchright` optional: the `app.patch` backend loads it lazily and it must not become a
+  hard runtime dependency. Keep the relay loopback-only, `/cdp` Origin-rejecting, `/ext`
+  extension-origin gated, and optional token gating supported. Patchright upgrades must run the
+  new CLI's `patchright install chromium` (unless a channel is configured) and report that a
+  restart is required, because the running process caches the old module.
+- Keep browser tabs session-scoped and ARIA observations cheap; observation reads rerun once
+  when a mid-read navigation destroys the execution context.
+- Keep the self-update route owner-only and scoped to this package: validate the requested
+  version as semver, never accept an arbitrary package name or shell fragment, prefer DSH's
+  `pluginManager.listVersions` / `updateBundle` when present, and refuse to overwrite local
+  `file:` / `link:` / Git dependency pins.
 
 Changes to these constraints require updating this file and [docs/operations.md](docs/operations.md).

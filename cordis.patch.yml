@@ -1,18 +1,26 @@
-# Replace a bundled provider with this package under the same provider id.
-# Provider selection remains owned by the profile's existing `web` row; when
-# no id is pinned, the web service auto-selects the sole usable provider.
-
-
-# Harnesses that already mount the bundled web-search-public row (deepseek-harness
-# base bundle mounts @deepseek-ai/dsh-web-search-public) must not load this package
-# twice — both register the provider id `public`, and the second registration would
-# fail boot. Disable the bundled row (a no-op patch on harnesses that lack it) and
-# mount this package under a distinct row id: an override cannot rename a row's
-# package, because a truthy `name` asserts the existing plugin name rather than
-# renaming it.
+# Unified bundle: credential-free public search (search-proxy), the
+# ctx.browser host service, and the model-facing browser tool.
+#
+# Harnesses that already mount a bundled web-search-public row
+# (deepseek-harness base bundle mounts @deepseek-ai/dsh-web-search-public) must
+# not load it twice — both register provider id `public`, and the second
+# registration fails boot. Disable the bundled row (a no-op patch on harnesses
+# that lack it) and mount this package under a distinct row id: an override
+# cannot rename a row's package, because a truthy `name` asserts the existing
+# plugin name rather than renaming it.
+#
+# The browser service and tool rows are independent of search: browser-only
+# tasks use the `browser` tool and `ctx.browser` even when no search runs.
+# search-proxy only consumes `ctx.browser.fetchPageHtml` as its fallback lane.
 - id: web-search-public
   disabled: true
 
 - insert:
-    - id: web-search-public-npm
+    - id: search-proxy
       name: '@hy-sde-org/dsh-web-search-public'
+    - id: browser
+      name: '@hy-sde-org/dsh-web-search-public/browser'
+      config: {}
+    - id: tool-browser
+      name: '@hy-sde-org/dsh-web-search-public/tool-browser'
+      config: {}

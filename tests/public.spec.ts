@@ -18,6 +18,7 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import type { WebSearchRequest, WebSearchSource } from '@deepseek-ai/dsh-web'
 import * as publicPlugin from '../src/index.ts'
+import type { SearchProxyFace } from '../src/search-proxy.ts'
 import { PUBLIC_PROVIDER_ID, PublicSearchProvider } from '../src/provider.ts'
 import { EngineSearchFailure, type PublicEngine, type PublicEngineId } from '../src/types.ts'
 import { createEngines } from '../src/engines/index.ts'
@@ -1187,6 +1188,9 @@ describe('plugin boot', () => {
       userAgent: string
       softDeadlineMs: number
       hardDeadlineMs: number
+      publicDeadlineMs: number
+      browserFallback: boolean
+      browserFallbackTimeoutMs: number
       maxRetries: number
       retryDelayMs: number
       failureCooldownMs: number
@@ -1202,6 +1206,9 @@ describe('plugin boot', () => {
       userAgent: 'test-agent',
       softDeadlineMs: 500,
       hardDeadlineMs: 1000,
+      publicDeadlineMs: 1000,
+      browserFallback: false,
+      browserFallbackTimeoutMs: 1000,
       maxRetries: 0,
       retryDelayMs: 10,
       failureCooldownMs: 0,
@@ -1217,6 +1224,9 @@ describe('plugin boot', () => {
       userAgent: { get: () => state.userAgent },
       softDeadlineMs: { get: () => state.softDeadlineMs },
       hardDeadlineMs: { get: () => state.hardDeadlineMs },
+      publicDeadlineMs: { get: () => state.publicDeadlineMs },
+      browserFallback: { get: () => state.browserFallback },
+      browserFallbackTimeoutMs: { get: () => state.browserFallbackTimeoutMs },
       maxRetries: { get: () => state.maxRetries },
       retryDelayMs: { get: () => state.retryDelayMs },
       failureCooldownMs: { get: () => state.failureCooldownMs },
@@ -1549,6 +1559,242 @@ describe('plugin boot', () => {
     } finally {
       await second.fiber.dispose()
       await second.browserFiber.dispose()
+    }
+  })
+
+  it('exposes the search-proxy service and falls back to the browser lane after a public-lane failure', async () => {
+    const googlePage = enginePages.find(page => page.id === 'google')!
+    const fetchMock = vi.fn(async () => new Response('<html><body>unrecognized page</body></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const scrape = vi.fn(async (url: string) => ({ html: googlePage.resultHtml, status: 200, url }))
+    class BrowserProbe extends Service {
+      constructor(ctx: Context) {
+        super(ctx, 'browser')
+      }
+
+      fetchPageHtml(url: string): Promise<{ html: string; status: number; url: string }> {
+        return scrape(url)
+      }
+    }
+
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const browserFiber = await ctx.plugin(BrowserProbe)
+    const fiber = await ctx.plugin(publicPlugin, {
+      engines: ['google'],
+      softDeadlineMs: 50,
+      hardDeadlineMs: 1000,
+      publicDeadlineMs: 500,
+      browserFallback: true,
+      browserFallbackTimeoutMs: 500,
+      maxRetries: 0,
+      failureCooldownMs: 0,
+      engineBackoffMs: 0,
+    })
+    try {
+      const service: SearchProxyFace | undefined = ctx.get('search-proxy')
+      expect(service?.id).toBe(PUBLIC_PROVIDER_ID)
+      expect(service?.available()).toBe(true)
+      expect(typeof service?.search).toBe('function')
+      const result = await ctx.web.search({ query: googlePage.query })
+      expect(result.sources).toEqual([SEARCH_SOURCE])
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(scrape).toHaveBeenCalledTimes(1)
+      expect(scrape.mock.calls[0]?.[0]).toContain('google.com/search')
+      expect((result as { notices?: readonly string[] }).notices)
+        .toEqual([expect.stringContaining('used the browser fallback lane')])
+    } finally {
+      await fiber.dispose()
+      await browserFiber.dispose()
+    }
+  })
+
+  it('uses the browser lane when the public lane is inside its all-failed cooldown', async () => {
+    const googlePage = enginePages.find(page => page.id === 'google')!
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html><body>unrecognized page</body></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    })))
+    class BrowserProbe extends Service {
+      constructor(ctx: Context) {
+        super(ctx, 'browser')
+      }
+
+      async fetchPageHtml(url: string): Promise<{ html: string; status: number; url: string }> {
+        return { html: googlePage.resultHtml, status: 200, url }
+      }
+    }
+
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const fiber = await ctx.plugin(publicPlugin, {
+      engines: ['google'],
+      softDeadlineMs: 50,
+      hardDeadlineMs: 2000,
+      publicDeadlineMs: 500,
+      browserFallback: true,
+      browserFallbackTimeoutMs: 500,
+      maxRetries: 0,
+      failureCooldownMs: 60_000,
+      engineBackoffMs: 60_000,
+    })
+    try {
+      // No browser service yet: the public lane fails with an invalid response
+      // and arms both its engine breaker and the aggregate cooldown.
+      await expect(ctx.web.search({ query: googlePage.query })).rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR' })
+      const browserFiber = await ctx.plugin(BrowserProbe)
+      try {
+        // Second search fast-fails inside the public cooldown; the browser lane
+        // has fresh health and returns results instead of surfacing the cooldown.
+        const result = await ctx.web.search({ query: googlePage.query })
+        expect(result.sources).toEqual([SEARCH_SOURCE])
+        expect((result as { notices?: readonly string[] }).notices)
+          .toEqual([expect.stringContaining('rate limited')])
+      } finally {
+        await browserFiber.dispose()
+      }
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
+  it('does not fall back to the browser for an accepted no-results page', async () => {
+    const ddgPage = enginePages.find(page => page.id === 'duckduckgo')!
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      queryEchoPage(ddgPage.query, '<p>No results found.</p>'),
+      { status: 200, headers: { 'content-type': 'text/html' } },
+    )))
+    const scrape = vi.fn()
+    class BrowserProbe extends Service {
+      constructor(ctx: Context) {
+        super(ctx, 'browser')
+      }
+
+      async fetchPageHtml(url: string): Promise<{ html: string; status: number; url: string }> {
+        scrape(url)
+        return { html: ddgPage.resultHtml, status: 200, url }
+      }
+    }
+
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const browserFiber = await ctx.plugin(BrowserProbe)
+    const fiber = await ctx.plugin(publicPlugin, {
+      engines: ['duckduckgo'],
+      softDeadlineMs: 50,
+      hardDeadlineMs: 500,
+      publicDeadlineMs: 400,
+      browserFallback: true,
+      maxRetries: 0,
+    })
+    try {
+      await expect(ctx.web.search({ query: ddgPage.query })).resolves.toEqual({ sources: [], truncated: false })
+      expect(scrape).not.toHaveBeenCalled()
+    } finally {
+      await fiber.dispose()
+      await browserFiber.dispose()
+    }
+  })
+
+  it('keeps the public failure when browser fallback is disabled', async () => {
+    const googlePage = enginePages.find(page => page.id === 'google')!
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html><body>unrecognized page</body></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    })))
+    const scrape = vi.fn()
+    class BrowserProbe extends Service {
+      constructor(ctx: Context) {
+        super(ctx, 'browser')
+      }
+
+      async fetchPageHtml(url: string): Promise<{ html: string; status: number; url: string }> {
+        scrape(url)
+        return { html: googlePage.resultHtml, status: 200, url }
+      }
+    }
+
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const browserFiber = await ctx.plugin(BrowserProbe)
+    const fiber = await ctx.plugin(publicPlugin, {
+      engines: ['google'],
+      softDeadlineMs: 50,
+      hardDeadlineMs: 500,
+      browserFallback: false,
+      maxRetries: 0,
+    })
+    try {
+      await expect(ctx.web.search({ query: googlePage.query })).rejects.toMatchObject({
+        code: 'WEB_PROVIDER_ERROR',
+        message: expect.stringContaining('unrecognized search HTML'),
+      })
+      expect(scrape).not.toHaveBeenCalled()
+    } finally {
+      await fiber.dispose()
+      await browserFiber.dispose()
+    }
+  })
+
+  it('does not run the browser fallback after the caller aborts', async () => {
+    const googlePage = enginePages.find(page => page.id === 'google')!
+    vi.stubGlobal('fetch', vi.fn())
+    const scrape = vi.fn()
+    class BrowserProbe extends Service {
+      constructor(ctx: Context) {
+        super(ctx, 'browser')
+      }
+
+      async fetchPageHtml(url: string): Promise<{ html: string; status: number; url: string }> {
+        scrape(url)
+        return { html: googlePage.resultHtml, status: 200, url }
+      }
+    }
+
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const browserFiber = await ctx.plugin(BrowserProbe)
+    const fiber = await ctx.plugin(publicPlugin, {
+      engines: ['google'],
+      softDeadlineMs: 50,
+      hardDeadlineMs: 500,
+      browserFallback: true,
+      maxRetries: 0,
+    })
+    try {
+      const controller = new AbortController()
+      controller.abort()
+      await expect(ctx.web.search({ query: googlePage.query }, controller.signal))
+        .rejects.toMatchObject({ code: 'WEB_ABORTED' })
+      expect(scrape).not.toHaveBeenCalled()
+    } finally {
+      await fiber.dispose()
+      await browserFiber.dispose()
+    }
+  })
+
+  it('keeps the original public failure when no browser service is mounted', async () => {
+    const googlePage = enginePages.find(page => page.id === 'google')!
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('blocked', { status: 403 })))
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const fiber = await ctx.plugin(publicPlugin, {
+      engines: ['google'],
+      softDeadlineMs: 50,
+      hardDeadlineMs: 500,
+      browserFallback: true,
+      maxRetries: 0,
+    })
+    try {
+      await expect(ctx.web.search({ query: googlePage.query })).rejects.toMatchObject({
+        code: 'WEB_PROVIDER_ERROR',
+        message: expect.stringContaining('no browser service mounted'),
+      })
+    } finally {
+      await fiber.dispose()
     }
   })
 })

@@ -52,4 +52,36 @@ only the combinator core (`Effect`, `Cause`, `Data`, `Deferred`, `Exit`, `Schedu
 closed dependency set); the kept fiber runtime is unmodified upstream source. effect is
 distributed under the MIT License (© the Effect-TS authors), included in the fork's LICENSE.
 
+## Browser service and tool (oh-my-pi)
+
+The agentic browser portion incorporated from the retired
+`@hy-sde-org/dsh-browser` and `@hy-sde-org/dsh-tool-browser` packages is derived from
+[oh-my-pi](https://github.com/can1357/oh-my-pi) (MIT License, Copyright (c) 2025 Mario
+Zechner, Copyright (c) 2025-2026 Can Bölük):
+
+- `src/browser/stealth*.ts` — stealth launch flags and init scripts;
+- `src/browser/relay/*` — browser-relay bridge/protocol multiplexing and kind resolution;
+- `src/browser/service.ts`, `src/browser/aria.ts` — ARIA snapshot driving contract and
+  browser-service backends;
+- `src/tool-browser/*` — the model-facing `browser` tool surface.
+
+## Playwright (bundled ARIA snapshot sources)
+
+`src/browser/aria-bundle.ts` is the generated, vendored build of
+[Playwright](https://github.com/microsoft/playwright)'s ARIA snapshot sources
+(Apache-2.0, Copyright (c) Microsoft Corporation), used verbatim (bundle + evaluator shim)
+exactly as oh-my-pi bundles it.
+
+## Patchright (optional runtime integration)
+
+[Patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright) (Apache-2.0, Copyright
+2026 Kaliiiiiiiiii-Vinyzu) is not vendored or compiled in — loaded at runtime as the
+optional `patchright` peer behind the `app.patch` backend (`src/browser/patchright.ts`).
+
+## DeepSeek Harness
+
+The `ctx.browser` and `ctx.web` service shapes follow the DeepSeek Harness service seam
+conventions (`Service`, inject, effect-scoped registration). DeepSeek Harness is MIT
+License, Copyright (c) 2026 DeepSeek.
+
 All other code in this package is MIT (see LICENSE).

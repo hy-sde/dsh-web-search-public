@@ -1,0 +1,443 @@
+// extension/debugger-ownership.ts
+async function ownedDebuggerTabs(targets, probe) {
+  const owned = await Promise.all(targets.map(async (target) => {
+    if (!target.attached || target.tabId === undefined)
+      return;
+    try {
+      await probe(target.tabId);
+      return target.tabId;
+    } catch {
+      return;
+    }
+  }));
+  return owned.filter((tabId) => tabId !== undefined);
+}
+// extension/foreign-frames.ts
+// While any frame of a tab, cross-site ones included, shows another extension's page, Chrome
+// refuses this extension's debugger there: `attach` and every `sendCommand` fail with
+// "Cannot access a chrome-extension:// URL of different extension". Password managers draw their
+// inline autofill menus as such frames on a focused field. Chrome checks before running the
+// request, so a refused one is retried once every such frame is pointed at an empty document
+// (`srcdoc` outranks `src`, so a vendor that re-points the same frame later loads nothing). The
+// relay asks for this only in a tab it drives, so the user's other tabs keep their menus.
+var FOREIGN_FRAME_REFUSAL = /chrome-extension:\/\/ URL of different extension/i;
+var FOREIGN_FRAME_RETRY_DELAYS_MS = [50, 100, 200, 400];
+var foreignFrameSweeps = new Map();
+async function pastForeignFrames(tabId, request) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request();
+    } catch (error) {
+      // A vendor may re-show its menu meanwhile, so every refusal sweeps again.
+      if (attempt === FOREIGN_FRAME_RETRY_DELAYS_MS.length || !FOREIGN_FRAME_REFUSAL.test(String(error)) || (await sweepForeignFrames(tabId)) === 0)
+        throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, FOREIGN_FRAME_RETRY_DELAYS_MS[attempt]));
+  }
+}
+function sweepForeignFrames(tabId) {
+  let pending = foreignFrameSweeps.get(tabId);
+  if (!pending) {
+    pending = neutralizeForeignFrames(tabId).finally(() => foreignFrameSweeps.delete(tabId));
+    foreignFrameSweeps.set(tabId, pending);
+  }
+  return pending;
+}
+async function neutralizeForeignFrames(tabId) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      injectImmediately: true,
+      args: [chrome.runtime.id],
+      func: (self) => {
+        let found = 0;
+        // A document in a sandbox without `allow-same-origin` has an opaque
+        // origin, and so does every blank document it gives a child frame.
+        const opaquePage = globalThis.origin === "null";
+        const visit = (root) => {
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+          for (let element = walker.nextNode(); element; element = walker.nextNode()) {
+            const tag = element.tagName.toUpperCase();
+            if (tag === "IFRAME" || tag === "FRAME") {
+              const src = element.getAttribute("src") ?? "";
+              if (src.startsWith("chrome-extension://") && !src.startsWith(`chrome-extension://${self}/`)) {
+                // `srcdoc` outranks `src`; a `<frame>` has no `srcdoc`. Setting
+                // `srcdoc` again would reload the frame and delay the blank
+                // document the retry waits for.
+                const frame = tag === "FRAME";
+                if (frame || element.getAttribute("srcdoc") === null) {
+                  const [attribute, blank] = frame ? ["src", "about:blank"] : ["srcdoc", ""];
+                  element.setAttribute(attribute, blank);
+                  // Chrome may still commit the navigation it had in flight after
+                  // the blank document, showing the other extension's page again
+                  // with no refusal left to sweep it. The blank document is the
+                  // parent's origin, so a load the parent cannot read is that late
+                  // commit. Where the blank document is opaque too, no load can be
+                  // read: each emptying is owed one load, and a load beyond those
+                  // is the late commit (oh-my-pi 2afd6b8c00).
+                  const sandbox = element.getAttribute("sandbox");
+                  const opaque = opaquePage || (sandbox !== null && !/(^|\s)allow-same-origin(\s|$)/i.test(sandbox));
+                  let owed = 1;
+                  element.addEventListener("load", () => {
+                    if (opaque ? owed > 0 : element.contentDocument !== null) {
+                      owed = Math.max(0, owed - 1);
+                      return;
+                    }
+                    owed++;
+                    element.setAttribute(attribute, blank);
+                  });
+                }
+                // Hiding the emptied frame keeps its layout gap from flashing.
+                element.style.setProperty("display", "none", "important");
+                found++;
+              }
+            }
+            // It takes HTML elements only and throws for others (SVG, MathML),
+            // which would abort the whole sweep and lose what it emptied so far.
+            let shadow = null;
+            try {
+              shadow = chrome.dom.openOrClosedShadowRoot(element);
+            } catch {}
+            if (shadow)
+              visit(shadow);
+          }
+        };
+        visit(document);
+        return found;
+      }
+    });
+    return results.reduce((total, frame) => total + (frame.result ?? 0), 0);
+  } catch {
+    // A page no extension may script (the Web Store, another extension's page).
+    return 0;
+  }
+}
+// extension/background.ts
+var DEFAULT_PORT = 9224;
+var PING_INTERVAL_MS = 20000;
+var RECONNECT_MIN_MS = 1000;
+var RECONNECT_MAX_MS = 1e4;
+var REMOVE_TAB_ATTEMPTS = 3;
+var REMOVE_TAB_RETRY_MS = 500;
+var ws = null;
+var reconnectDelay = RECONNECT_MIN_MS;
+var pingTimer = null;
+async function loadSettings() {
+  const stored = await chrome.storage.local.get({ port: DEFAULT_PORT, token: "" });
+  const port = Number(stored.port);
+  return {
+    port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : DEFAULT_PORT,
+    token: typeof stored.token === "string" ? stored.token : ""
+  };
+}
+function snapshot(tab) {
+  if (tab.id === undefined)
+    return null;
+  return {
+    tabId: tab.id,
+    url: tab.url ?? tab.pendingUrl ?? "",
+    title: tab.title ?? "",
+    active: tab.active,
+    // Chrome memory-saver discards: the relay must not attach these until
+    // they are revived (activation reloads them).
+    discarded: tab.discarded === true,
+    windowId: tab.windowId,
+    pinned: tab.pinned,
+    groupId: tab.groupId
+  };
+}
+var ompGroupTitle = null;
+var groupOps = Promise.resolve();
+function enqueueGroupOp(fn) {
+  const result = groupOps.then(fn, fn);
+  groupOps = result.catch(() => {});
+  return result;
+}
+// Random id for the current browser session, in chrome.storage.local (kept
+// across extension reloads) and replaced on browser startup: Chrome reuses
+// tab ids after a restart, so the relay scopes targets to this session and
+// retires targets of an earlier one. Absent on the hello until set.
+async function ensureBrowserSession() {
+  const key = "relayBrowserSession";
+  const stored = await chrome.storage.local.get({ [key]: "" });
+  const existing = stored[key];
+  if (typeof existing === "string" && existing.length > 0)
+    return existing;
+  const created = crypto.randomUUID();
+  await chrome.storage.local.set({ [key]: created });
+  return created;
+}
+async function groupTabs(tabIds, title, color) {
+  ompGroupTitle = title;
+  chrome.storage.session.set({ ompGroupTitle: title });
+  const byWindow = new Map;
+  for (const tabId of tabIds) {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab.pinned || tab.id === undefined)
+        continue;
+      // Only normal windows get the relay group. Popups (sign-in, checkout)
+      // close themselves, which can leave a saved relay group behind.
+      const bucket = byWindow.get(tab.windowId);
+      if (bucket)
+        bucket.push(tab.id);
+      else if ((await chrome.windows.get(tab.windowId)).type === "normal")
+        byWindow.set(tab.windowId, [tab.id]);
+    } catch {}
+  }
+  const grouped = {};
+  for (const [windowId, ids] of byWindow) {
+    const existing = await chrome.tabGroups.query({ title, windowId });
+    let groupId;
+    if (existing[0]) {
+      groupId = existing[0].id;
+      for (const dupe of existing.slice(1)) {
+        const dupeTabs = await chrome.tabs.query({ groupId: dupe.id });
+        const dupeIds = dupeTabs.map((tab) => tab.id).filter((id) => id !== undefined);
+        if (dupeIds.length > 0)
+          await chrome.tabs.group({ tabIds: dupeIds, groupId });
+      }
+      await chrome.tabs.group({ tabIds: ids, groupId });
+    } else {
+      groupId = await chrome.tabs.group({ tabIds: ids });
+    }
+    await chrome.tabGroups.update(groupId, { title, color });
+    for (const id of ids)
+      grouped[String(id)] = groupId;
+  }
+  return { grouped };
+}
+async function loadRelayGroupTitle() {
+  if (ompGroupTitle)
+    return ompGroupTitle;
+  const stored = await chrome.storage.session.get({ ompGroupTitle: "" }).catch(() => ({ ompGroupTitle: "" }));
+  ompGroupTitle = typeof stored.ompGroupTitle === "string" && stored.ompGroupTitle ? stored.ompGroupTitle : null;
+  return ompGroupTitle;
+}
+async function restoreGroups() {
+  const title = await loadRelayGroupTitle();
+  if (!title)
+    return;
+  const groups = await chrome.tabGroups.query({ title }).catch(() => []);
+  for (const group of groups) {
+    const tabs = await chrome.tabs.query({ groupId: group.id }).catch(() => []);
+    const ids = tabs.map((tab) => tab.id).filter((id) => id !== undefined);
+    if (ids.length > 0)
+      await chrome.tabs.ungroup(ids).catch(() => {});
+  }
+}
+// Chrome saves every tab group; closing the relay group's last tab only
+// closes it, leaving a saved chip in the bookmarks bar. Take a relay-grouped
+// tab out first; tabs in the user's own groups are left untouched.
+function ungroupRelayTab(tabId) {
+  return enqueueGroupOp(async () => {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab || tab.groupId === -1 || tab.groupId === chrome.tabGroups.TAB_GROUP_ID_NONE)
+      return;
+    const title = await loadRelayGroupTitle();
+    if (!title)
+      return;
+    const group = await chrome.tabGroups.get(tab.groupId).catch(() => null);
+    if (group?.title === title)
+      await chrome.tabs.ungroup(tabId).catch(() => {});
+  });
+}
+function post(msg) {
+  if (ws?.readyState === WebSocket.OPEN)
+    ws.send(JSON.stringify(msg));
+}
+async function setBadge(connected) {
+  try {
+    await chrome.action.setBadgeText({ text: connected ? "on" : "off" });
+    await chrome.action.setBadgeBackgroundColor({ color: connected ? "#1a7f37" : "#8b8b8b" });
+  } catch {}
+}
+async function buildHello() {
+  const [tabs, targets] = await Promise.all([chrome.tabs.query({}), chrome.debugger.getTargets()]);
+  const snapshots = [];
+  for (const tab of tabs) {
+    const snap = snapshot(tab);
+    if (snap)
+      snapshots.push(snap);
+  }
+  // `attached` is true for DevTools or another extension too; only our own attachment answers a command.
+  const attachedTabIds = await ownedDebuggerTabs(targets, (tabId) => chrome.debugger.sendCommand({ tabId }, "Target.getTargetInfo"));
+  const versionMatch = /Chrome\/[\d.]+/.exec(navigator.userAgent);
+  return {
+    t: "hello",
+    userAgent: navigator.userAgent,
+    browserVersion: versionMatch?.[0] ?? "Chrome/unknown",
+    tabs: snapshots,
+    attachedTabIds,
+    // Keep in sync with DISCARDED_TABS_PROTOCOL_VERSION in the relay.
+    discardedTabsProtocol: 1,
+    // Scope the relay's target ids to this browser session (undefined only
+    // before the first storage write lands).
+    browserSession: await ensureBrowserSession()
+  };
+}
+async function runRpc(msg, originSocket) {
+  switch (msg.op) {
+    case "attach": {
+      const attach = () => chrome.debugger.attach({ tabId: msg.tabId }, "1.3");
+      await (msg.clearForeignFrames ? pastForeignFrames(msg.tabId, attach) : attach());
+      return {};
+    }
+    case "detach":
+      await chrome.debugger.detach({ tabId: msg.tabId });
+      return {};
+    case "send": {
+      const send = () => chrome.debugger.sendCommand(msg.sessionId ? { tabId: msg.tabId, sessionId: msg.sessionId } : { tabId: msg.tabId }, msg.method, msg.params);
+      return await (msg.clearForeignFrames ? pastForeignFrames(msg.tabId, send) : send());
+    }
+    case "createTab": {
+      const tab = await chrome.tabs.create({ url: msg.url, active: msg.active ?? true });
+      const snap = snapshot(tab);
+      if (!snap)
+        throw new Error("created tab has no id");
+      // Cut-off: if the origin socket closed while the tab was being created,
+      // nobody will drive it — remove it fire-and-forget instead of leaking it.
+      if (ws !== originSocket || originSocket.readyState === WebSocket.CLOSED)
+        void chrome.tabs.remove(snap.tabId).catch(() => {});
+      return { tab: snap };
+    }
+    case "removeTab":
+      await ungroupRelayTab(msg.tabId);
+      // Retried: a service-worker restart mid-close can leave the tab alive
+      // for a moment; "No tab with id" means the close already happened.
+      for (let attempt = 0; attempt < REMOVE_TAB_ATTEMPTS; attempt++) {
+        try {
+          await chrome.tabs.remove(msg.tabId);
+          return {};
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (/No tab with id/i.test(message))
+            return {};
+          if (attempt === REMOVE_TAB_ATTEMPTS - 1)
+            throw err;
+          await new Promise((resolve) => setTimeout(resolve, REMOVE_TAB_RETRY_MS));
+        }
+      }
+      return {};
+    case "activateTab":
+      // Select the tab in its window without focusing the window: focusing
+      // would make the browser the active app and take the front from the
+      // user (oh-my-pi 0c95f11a47).
+      await chrome.tabs.update(msg.tabId, { active: true });
+      return {};
+    case "group":
+      return await enqueueGroupOp(() => groupTabs(msg.tabIds, msg.title, msg.color));
+    case "ungroup":
+      await enqueueGroupOp(() => chrome.tabs.ungroup(msg.tabIds).catch(() => {}));
+      return {};
+  }
+}
+function handleRelayMessage(socketRef, raw) {
+  let msg;
+  try {
+    msg = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (msg.t === "pong")
+    return;
+  runRpc(msg, socketRef).then((result) => post({ t: "rpcResult", id: msg.id, ok: true, result })).catch((err) => {
+    post({ t: "rpcResult", id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) });
+  });
+}
+function scheduleReconnect() {
+  const delay = reconnectDelay;
+  reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
+  setTimeout(() => void connect(), delay);
+}
+async function connect() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING))
+    return;
+  const settings = await loadSettings();
+  const url = `ws://127.0.0.1:${settings.port}/ext${settings.token ? `?token=${encodeURIComponent(settings.token)}` : ""}`;
+  const socket = new WebSocket(url);
+  ws = socket;
+  socket.onopen = () => {
+    reconnectDelay = RECONNECT_MIN_MS;
+    setBadge(true);
+    buildHello().then((hello) => post(hello));
+    clearInterval(pingTimer ?? undefined);
+    pingTimer = setInterval(() => post({ t: "ping" }), PING_INTERVAL_MS);
+  };
+  socket.onmessage = (event) => {
+    if (typeof event.data === "string")
+      handleRelayMessage(socket, event.data);
+  };
+  socket.onclose = () => {
+    if (ws !== socket)
+      return;
+    ws = null;
+    if (pingTimer !== null) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+    setBadge(false);
+    restoreGroups();
+    scheduleReconnect();
+  };
+  socket.onerror = () => {
+    socket.close();
+  };
+}
+chrome.debugger.onEvent.addListener((source, method, params) => {
+  if (source.tabId === undefined)
+    return;
+  post({ t: "cdpEvent", tabId: source.tabId, sessionId: source.sessionId, method, params });
+});
+chrome.debugger.onDetach.addListener((source, reason) => {
+  if (source.tabId === undefined)
+    return;
+  post({ t: "detached", tabId: source.tabId, reason });
+});
+chrome.tabs.onCreated.addListener((tab) => {
+  const snap = snapshot(tab);
+  if (snap)
+    post({ t: "tabCreated", tab: snap });
+});
+chrome.tabs.onUpdated.addListener((_tabId, _changeInfo, tab) => {
+  const snap = snapshot(tab);
+  if (snap)
+    post({ t: "tabUpdated", tab: snap });
+});
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  // Activation flips `active` without an onUpdated pass, and Chrome revives a
+  // discarded tab on focus — refetch so the relay sees both immediately.
+  chrome.tabs.get(tabId).then((tab) => {
+    const snap = snapshot(tab);
+    if (snap)
+      post({ t: "tabUpdated", tab: snap });
+  }).catch(() => {});
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  post({ t: "tabRemoved", tabId });
+});
+chrome.alarms.create("omp-relay-keepalive", { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === "omp-relay-keepalive")
+    connect();
+});
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "local")
+    return;
+  if (Object.keys(changes).every((key) => key === "relayBrowserSession"))
+    return;
+  ws?.close();
+  connect();
+});
+chrome.action.onClicked.addListener(() => void chrome.runtime.openOptionsPage());
+chrome.runtime.onInstalled.addListener(() => void connect());
+chrome.runtime.onStartup.addListener(() => {
+  // The browser just started, so tab ids from before may be reused: take a
+  // new session id and say hello again with it, replacing a hello already
+  // sent with the old one.
+  void chrome.storage.local.set({ relayBrowserSession: crypto.randomUUID() }).then(() => {
+    ws?.close();
+    connect();
+  });
+});
+connect();

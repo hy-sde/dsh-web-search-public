@@ -58,10 +58,14 @@ export interface LoadedHtmlPage {
   cfMitigated?: string | null
 }
 
+/** Navigation wait condition accepted by the browser scraper. */
+export type PageScraperWaitUntil = 'domcontentloaded' | 'load' | 'networkidle' | 'commit'
+
 /**
  * Options for a rendered-HTML page fetch: optional home-page seeding for
  * cookies, an optional ready selector, a per-navigation timeout, an abort
- * signal, and an ALTCHA-interstitial handler.
+ * signal, an ALTCHA-interstitial handler, and general page-fetch controls
+ * (`waitUntil` and inert-markup cleanup for the `web_fetch` browser provider).
  */
 export interface PageScraperOptions {
   homeUrl?: string
@@ -70,6 +74,12 @@ export interface PageScraperOptions {
   signal?: AbortSignal
   /** Mojeek-style ALTCHA interstitial: click its checkbox, wait for the PoW redirect to show results. */
   altcha?: { resultsSelector: string; waitMs: number }
+  /** Page-load condition; search scraping defaults to `domcontentloaded`. */
+  waitUntil?: PageScraperWaitUntil
+  /** Best-effort extra wait (ms) for the `load` state after navigation; a timeout is ignored. */
+  waitForLoadMs?: number
+  /** Strip scripts/styles and other inert markup before returning page HTML. */
+  clean?: boolean
 }
 
 /**
@@ -128,6 +138,8 @@ export interface BrowserFetchOptions {
   readonly headers?: Readonly<Record<string, string>>
   /** Escalation config; absent = fetch-only. */
   readonly browser?: BrowserFallbackOptions
+  /** Skip the plain fetch and load the page through the browser directly. */
+  readonly browserOnly?: boolean
   /** Test seam: an injected fetch never escalates (mirrors omp's `fetch` option). */
   readonly fetchImpl?: typeof fetch
 }
@@ -283,6 +295,15 @@ export async function browserEscalate(url: string, options: BrowserFetchOptions)
 /** Fetch with a browser profile; escalate rejected/challenged responses to the real browser. */
 export async function browserFetch(url: string, options: BrowserFetchOptions): Promise<LoadedHtmlPage> {
   const fallback = options.browser
+  if (options.browserOnly) {
+    if (options.signal?.aborted) throw new EngineSearchFailure('canceled', 'aborted by caller')
+    if (fallback === undefined) {
+      throw new BrowserUnavailableError('browser search unavailable: the browser service is not mounted')
+    }
+    return browseHtmlPage(url, fallback, options.pageTimeoutMs ?? BROWSER_PAGE_TIMEOUT_MS, options.signal, (): never => {
+      throw new BrowserUnavailableError('browser search unavailable: the browser service is not mounted')
+    })
+  }
   let page: LoadedHtmlPage
   try {
     page = await fetchHtmlPage(url, options)

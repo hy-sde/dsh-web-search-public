@@ -1,7 +1,7 @@
 {
   "name": "@hy-sde-org/dsh-web-search-public",
-  "version": "0.4.0-alpha.1",
-  "description": "Credential-free concurrent web search fan-out for DeepSeek Harness (Startpage, DuckDuckGo, Ecosia, Google, Mojeek, consensus-merged, soft/hard deadlines)",
+  "version": "0.4.0-alpha.1.1",
+  "description": "Credential-free web search with browser fallback and agentic browser plumbing for DeepSeek Harness: public engine fan-out (Startpage, DuckDuckGo, Ecosia, Google, Mojeek), search-proxy browser fallback, ctx.browser service (stealth launch, CDP-attach, relay) and the browser tool",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -9,6 +9,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser/index.d.ts",
+      "default": "./dist/browser/index.js"
+    },
+    "./tool-browser": {
+      "types": "./dist/tool-browser/index.d.ts",
+      "default": "./dist/tool-browser/index.js"
     },
     "./client": "./dist/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
@@ -28,14 +36,14 @@
   "scripts": {
     "clean": "rm -rf dist coverage",
     "build": "npm run build:host && npm run build:client",
-    "build:host": "tsc -p tsconfig.build.json",
+    "build:host": "tsc -p tsconfig.build.json && cp -R src/browser/assets dist/browser/assets",
     "build:client": "tsdown",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:real": "vitest run --config vitest.real.config.ts",
     "lint:package": "publint",
-    "release:check": "bash ../scripts/release-public.sh --check dsh-web-search-public",
-    "release:publish": "bash ../scripts/release-public.sh --publish dsh-web-search-public",
+    "release:check": "bash scripts/release-public.sh --check",
+    "release:publish": "bash scripts/release-public.sh --publish",
     "prepack": "npm run clean && npm run build"
   },
   "engines": {
@@ -71,23 +79,47 @@
     "harness",
     "dsh-plugin",
     "web-search",
-    "search"
+    "search",
+    "browser",
+    "cdp",
+    "chrome"
   ],
   "dependencies": {
     "@deepseek-ai/schemastery": "~3.20.2-alpha.3",
-    "@hy-sde-org/effect": "~4.2.1"
+    "@hy-sde-org/effect": "~4.2.1",
+    "playwright-core": "^1.61.1",
+    "ws": "^8.21.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.1 || ~4.2.2-alpha.3",
-    "@deepseek-ai/dsh-web": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
+    "@deepseek-ai/dsh-system-prompt": "^0.3.0-rc.4 || ^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.4 || ^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-web": "^0.3.0-rc.4 || ^0.4.0-alpha.1",
+    "patchright": ">=1.49.0"
+  },
+  "peerDependenciesMeta": {
+    "patchright": {
+      "optional": true
+    }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.2-alpha.3",
-    "@deepseek-ai/cordis-plugin-loader": "~1.2.2-alpha.3",
-    "@deepseek-ai/dsh-web": "^0.4.0-alpha.1",
+    "@deepseek-ai/cordis": "4.2.2-alpha.3",
+    "@deepseek-ai/cordis-plugin-loader": "1.2.2-alpha.3",
+    "@deepseek-ai/dsh-agent-loop-testkit": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-session": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-session-projection": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-session-store": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-subprocess-local": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-tool-registry-native": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-web": "0.4.0-alpha.1",
     "@types/node": "24.12.4",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
+    "@types/ws": "^8.5.0",
+    "patchright": "^1.64.3",
     "publint": "0.3.21",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

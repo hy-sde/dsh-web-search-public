@@ -19,6 +19,8 @@ import {
 } from '../src/engines/browser-page.ts'
 import { MAX_HTML_BYTES } from '../src/engines/http.ts'
 import { buildBrowserNavigationHeaders } from '../src/engines/browser-headers.ts'
+import { createEngines } from '../src/engines/index.ts'
+import { enginePages, SEARCH_SOURCE } from './search-pages.ts'
 
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
@@ -329,5 +331,22 @@ describe('browserEscalate', () => {
   it('throws BrowserUnavailableError when no browser fallback is configured', async () => {
     await expect(browserEscalate('https://www.startpage.com/sp/search?query=x', { userAgent: UA }))
       .rejects.toBeInstanceOf(BrowserUnavailableError)
+  })
+})
+
+describe('browserOnly engine transport', () => {
+  it.each(enginePages)('loads $id through the scraper without a plain fetch', async ({ id, query, resultHtml }) => {
+    const fetch = fetchMock()
+    const scrape = vi.fn(async (url: string) => ({ html: resultHtml, status: 200, url }))
+    const engine = createEngines([id], 'test-agent', scrape, { browserOnly: true })[0]!
+    const sources = await engine.search({ query })
+    expect(sources).toEqual([SEARCH_SOURCE])
+    expect(fetch).not.toHaveBeenCalled()
+    expect(scrape).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails with BrowserUnavailableError when browserOnly has no scraper', async () => {
+    const engine = createEngines(['google'], 'test-agent', undefined, { browserOnly: true })[0]!
+    await expect(engine.search({ query: 'example' })).rejects.toBeInstanceOf(BrowserUnavailableError)
   })
 })

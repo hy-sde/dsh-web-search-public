@@ -42,10 +42,16 @@ dump_composed() {
 
 assert_composed() {
   local composed="$1"
-  grep -q '^- id: web-search-public-npm$' <<<"$composed" ||
-    { echo "FAIL npm plugin row web-search-public-npm not mounted" >&2; exit 1; }
+  grep -q '^- id: search-proxy$' <<<"$composed" ||
+    { echo "FAIL plugin row search-proxy not mounted" >&2; exit 1; }
+  grep -q '^- id: browser$' <<<"$composed" ||
+    { echo "FAIL browser service row not mounted" >&2; exit 1; }
+  grep -q '^- id: tool-browser$' <<<"$composed" ||
+    { echo "FAIL tool-browser row not mounted" >&2; exit 1; }
   grep -q '^    searchProvider: public$' <<<"$composed" ||
     { echo "FAIL web row lost searchProvider: public" >&2; exit 1; }
+  grep -q '^    fetchProvider: http$' <<<"$composed" ||
+    { echo "FAIL web row lost fetchProvider: http" >&2; exit 1; }
   # The bundled-row disable is a no-op patch on harnesses whose base bundle
   # lacks the row (stock dsh); assert it only where the row exists (fork).
   if grep -q '^- id: web-search-public$' <<<"$composed"; then
@@ -101,11 +107,13 @@ cat > "$PROF_DIR/cordis.patch.yml" <<YAML
 - id: web
   config:
     searchProvider: public
-- id: web-search-public-npm
+    fetchProvider: http
+- id: search-proxy
   config:
     engines: [duckduckgo]
     softDeadlineMs: 100
     hardDeadlineMs: 1000
+    browserFallback: false
     maxRetries: 0
 - insert:
     - id: web-search-public-installed-smoke
@@ -142,17 +150,17 @@ echo "OK   packed plugin booted and returned the fixture source"
 echo "--- dump-config assertions"
 COMPOSED="$(dump_composed)"
 assert_composed "$COMPOSED"
-echo "OK   composed tree: bundled row disabled, npm row mounted, searchProvider: public"
+echo "OK   composed tree: bundled row disabled, search-proxy + browser + tool-browser rows mounted, searchProvider: public"
 
 echo "--- unload/reload"
 "$DSH_BIN" plugin --profile "$SMOKE_PROFILE" remove @hy-sde-org/dsh-web-search-public
-if grep -q '^- id: web-search-public-npm$' <<<"$(dump_composed)"; then
-  echo "FAIL npm row still mounted after remove" >&2
+if grep -q '^- id: search-proxy$' <<<"$(dump_composed)"; then
+  echo "FAIL search-proxy row still mounted after remove" >&2
   exit 1
 fi
-echo "OK   remove unmounts the npm row"
+echo "OK   remove unmounts the plugin rows"
 "$DSH_BIN" plugin --profile "$SMOKE_PROFILE" add --config.dangerouslyAllowAllBuilds=true "$TGZ"
 assert_composed "$(dump_composed)"
-echo "OK   re-add remounts the npm row"
+echo "OK   re-add remounts the plugin rows"
 
 echo "SMOKE PASS (installed artifact: $TGZ)"

@@ -43,7 +43,11 @@ export class MojeekEngine implements PublicEngine {
   readonly id: PublicEngineId = 'mojeek'
   readonly querySyntax = MOJEEK_QUERY_SYNTAX
 
-  constructor(private readonly userAgent: string, private readonly scraper?: PageScraper) { }
+  constructor(
+    private readonly userAgent: string,
+    private readonly scraper?: PageScraper,
+    private readonly browserOnly = false,
+  ) { }
 
   async search(request: PublicSearchRequest, signal?: AbortSignal): Promise<WebSearchSource[]> {
     const count = Math.min(Math.max((request.maxResults ?? 9) + 1, 1), 20)
@@ -58,6 +62,7 @@ export class MojeekEngine implements PublicEngine {
     const page = await browserFetch(url, {
       userAgent: this.userAgent,
       ...(signal !== undefined ? { signal } : {}),
+      ...(this.browserOnly ? { browserOnly: true } : {}),
       referer: MOJEEK_HOME_URL,
       ...(this.scraper !== undefined
         ? {

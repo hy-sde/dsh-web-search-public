@@ -1,12 +1,15 @@
 /**
- * `@hy-sde-org/dsh-web-search-public`: registers a credential-free `WebSearchProvider`
- * with `ctx.web`. A function/namespace plugin (NOT a default-export service): a
- * search provider does not own the `ctx.web` key — it registers INTO the seam's
- * provider registry, like the other `dsh-web-search-*` packages. The provider
- * fans one query out to all anonymous engines concurrently (Startpage →
- * DuckDuckGo → Ecosia → Google → Mojeek) and consolidates the answers by
- * cross-engine consensus, bounding the call with a soft/hard deadline pair, so
- * no API key or credential is required.
+ * `@hy-sde-org/dsh-web-search-public`: registers the `search-proxy` service
+ * and a credential-free `WebSearchProvider` (provider id `public`) with
+ * `ctx.web`. The provider fans one query out to all anonymous engines
+ * concurrently (Startpage → DuckDuckGo → Ecosia → Google → Mojeek) and
+ * consolidates the answers by cross-engine consensus, bounding the call with a
+ * soft/hard deadline pair, so no API key or credential is required. When the
+ * public lane fails or is cooling down, `search-proxy` can fall back to a
+ * browser-only lane driving the bundled `ctx.browser` service. The same row
+ * also registers a browser-backed `WebFetchProvider` (provider id `public`)
+ * so `web_fetch` follows redirects, renders JavaScript, and avoids the
+ * built-in direct fetcher's 403/redirect failures.
  * @module @hy-sde-org/dsh-web-search-public
  */
 
@@ -34,6 +37,19 @@ import {
   PublicSearchProvider,
   SOFT_DEADLINE_MS,
 } from './provider.ts'
+import {
+  DEFAULT_BROWSER_FALLBACK,
+  DEFAULT_BROWSER_FALLBACK_TIMEOUT_MS,
+  DEFAULT_PUBLIC_DEADLINE_MS,
+  SearchProxy,
+  type SearchProxyFace,
+} from './search-proxy.ts'
+import {
+  BrowserFetchProvider,
+  DEFAULT_FETCH_TIMEOUT_MS,
+  MAX_FETCH_HTML_CHARS,
+} from './fetch-provider.ts'
+import { registerUpdateRoute } from './self-update.ts'
 import { EngineSearchFailure, type PublicEngineId } from './types.ts'
 import {
   DEFAULT_ENGINE_ORDER,
@@ -54,9 +70,26 @@ export {
   HARD_DEADLINE_MS,
   SOFT_DEADLINE_MS,
 } from './provider.ts'
+export {
+  DEFAULT_BROWSER_FALLBACK,
+  DEFAULT_BROWSER_FALLBACK_TIMEOUT_MS,
+  DEFAULT_PUBLIC_DEADLINE_MS,
+  SearchProxy,
+} from './search-proxy.ts'
+export type { SearchProxyOptions, SearchProxyFace } from './search-proxy.ts'
 export { createEngines } from './engines/index.ts'
+export type { EngineFactoryOptions } from './engines/index.ts'
 export { chromeUserAgent, latestMajor } from './engines/browser-headers.ts'
 export type { CadenceBrowser, OperatingSystem } from './engines/browser-headers.ts'
+export {
+  BrowserFetchProvider,
+  DEFAULT_FETCH_LOAD_WAIT_MS,
+  DEFAULT_FETCH_TIMEOUT_MS,
+  MAX_FETCH_HTML_CHARS,
+  PUBLIC_FETCH_PROVIDER_ID,
+  WEB_FETCH_MAX_URL_LENGTH,
+} from './fetch-provider.ts'
+export type { BrowserFetchProviderOptions } from './fetch-provider.ts'
 export {
   DEFAULT_ENGINE_ORDER,
   DEFAULT_ENGINE_TIMEOUT_MS,
@@ -65,8 +98,15 @@ export {
 } from './types.ts'
 export type { PublicEngine, PublicEngineId } from './types.ts'
 
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** The single search orchestrator: public lane first, browser fallback second. */
+    'search-proxy': SearchProxyFace
+  }
+}
+
 /** Cordis plugin name used by loader diagnostics. */
-export const name = 'web-search-public'
+export const name = 'search-proxy'
 
 /** The web seam this provider registers into. */
 export const inject = ['web']
@@ -74,7 +114,7 @@ export const inject = ['web']
 /**
  * Plugin config. Every field is a live `Volatile` reference so the Host
  * settings form can edit it without restarting the plugin; `apply` builds a
- * fresh provider on `loader/volatile-update`.
+ * fresh orchestrator on `loader/volatile-update`.
  */
 export interface Config {
   /** Per-engine transport timeout (ms). Default: 30000. Each engine also dies here even if it ignores aggregate cancellation. */
@@ -87,9 +127,18 @@ export interface Config {
   readonly userAgent: Volatile<string>
   /** Soft aggregate deadline (ms): return as soon as all engines settled or this passes with ≥1 success. Default: 5000. */
   readonly softDeadlineMs: Volatile<number>
-  /** Hard aggregate deadline (ms): the overall budget across retries and their
-   * backoff — past it the call returns whatever it has, even nothing. Default: 30000. */
+  /** Hard aggregate deadline (ms): the overall budget across both lanes, retries,
+   * and their backoff — past it the call returns whatever it has, even nothing. Default: 30000. */
   readonly hardDeadlineMs: Volatile<number>
+  /** Upper bound (ms) for the public-engine lane before the browser fallback can
+   * run. The overall hardDeadlineMs still caps it. Default: 20000. */
+  readonly publicDeadlineMs: Volatile<number>
+  /** Whether to fall back to a browser-only lane when the public lane fails.
+   * Requires the mounted ctx.browser service. Default: true. */
+  readonly browserFallback: Volatile<boolean>
+  /** Maximum budget (ms) for the browser fallback lane. The remaining overall
+   * hardDeadlineMs budget still caps it. Default: 20000. */
+  readonly browserFallbackTimeoutMs: Volatile<number>
   /**
    * Retries for the all-engines-failed aggregate when at least one engine died
    * from a retryable transport failure (HTTP 5xx, timeout, network failure).
@@ -146,6 +195,9 @@ export const Config = z.object({
   userAgent: z.string().default(DEFAULT_USER_AGENT).volatile(),
   softDeadlineMs: z.number().step(1).min(1).default(SOFT_DEADLINE_MS).volatile(),
   hardDeadlineMs: z.number().step(1).min(1).default(HARD_DEADLINE_MS).volatile(),
+  publicDeadlineMs: z.number().step(1).min(1).default(DEFAULT_PUBLIC_DEADLINE_MS).volatile(),
+  browserFallback: z.boolean().default(DEFAULT_BROWSER_FALLBACK).volatile(),
+  browserFallbackTimeoutMs: z.number().step(1).min(1).default(DEFAULT_BROWSER_FALLBACK_TIMEOUT_MS).volatile(),
   maxRetries: z.number().step(1).min(0).default(DEFAULT_MAX_RETRIES).volatile(),
   retryDelayMs: z.number().step(1).min(1).default(DEFAULT_RETRY_DELAY_MS).volatile(),
   failureCooldownMs: z.number().step(1).min(0).default(DEFAULT_FAILURE_COOLDOWN_MS).volatile(),
@@ -192,6 +244,15 @@ function isLoadedHtmlPage(value: unknown): value is LoadedHtmlPage {
     && typeof value.url === 'string'
 }
 
+/** Read the mounted `ctx.browser` service without throwing when it is absent. */
+function mountedBrowser(ctx: Context): unknown {
+  try {
+    return ctx.get('browser')
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Browser escalation resolves and validates the live host service lazily. A
  * missing service remains an expected optional-capability failure; a method or
@@ -199,12 +260,7 @@ function isLoadedHtmlPage(value: unknown): value is LoadedHtmlPage {
  */
 function resolveBrowserScraper(ctx: Context): PageScraper {
   return async (url, options) => {
-    let browser: unknown
-    try {
-      browser = ctx.get('browser')
-    } catch {
-      throw new BrowserUnavailableError()
-    }
+    const browser = mountedBrowser(ctx)
     if (!hasPageScraper(browser)) throw new BrowserUnavailableError()
     const page = await browser.fetchPageHtml(url, options)
     if (!isLoadedHtmlPage(page)) {
@@ -217,13 +273,34 @@ function resolveBrowserScraper(ctx: Context): PageScraper {
   }
 }
 
-/** Resolved, validated values for one provider instance. */
+/**
+ * Resolve the live `ctx.browser` page loader for the `web_fetch` provider.
+ * A missing browser service is reported as its own failure so the provider can
+ * emit a clear "enable the browser row" error; invalid host responses are
+ * rejected before page HTML reaches `ctx.web`.
+ */
+function resolveFetchScraper(ctx: Context): PageScraper {
+  return async (url, options) => {
+    const browser = mountedBrowser(ctx)
+    if (!hasPageScraper(browser)) throw new BrowserUnavailableError()
+    const page = await browser.fetchPageHtml(url, options)
+    if (!isLoadedHtmlPage(page)) {
+      throw new Error('browser fetch returned an invalid page; expected string html/url and numeric status')
+    }
+    return page
+  }
+}
+
+/** Resolved, validated values for one orchestrator instance. */
 interface ResolvedConfig {
   engines: PublicEngineId[]
   userAgent: string
   timeoutMs: number
   softDeadlineMs: number
   hardDeadlineMs: number
+  publicDeadlineMs: number
+  browserFallback: boolean
+  browserFallbackTimeoutMs: number
   maxRetries: number
   retryDelayMs: number
   failureCooldownMs: number
@@ -247,6 +324,9 @@ function readConfig(config: Config): ResolvedConfig {
   const timeoutMs = config.timeoutMs.get()
   const softDeadlineMs = config.softDeadlineMs.get()
   const hardDeadlineMs = config.hardDeadlineMs.get()
+  const publicDeadlineMs = config.publicDeadlineMs.get()
+  const browserFallback = config.browserFallback.get()
+  const browserFallbackTimeoutMs = config.browserFallbackTimeoutMs.get()
   const maxRetries = config.maxRetries.get()
   const retryDelayMs = config.retryDelayMs.get()
   const failureCooldownMs = config.failureCooldownMs.get()
@@ -258,6 +338,8 @@ function readConfig(config: Config): ResolvedConfig {
   assertPositiveInteger('timeoutMs', timeoutMs)
   assertPositiveInteger('softDeadlineMs', softDeadlineMs)
   assertPositiveInteger('hardDeadlineMs', hardDeadlineMs)
+  assertPositiveInteger('publicDeadlineMs', publicDeadlineMs)
+  assertPositiveInteger('browserFallbackTimeoutMs', browserFallbackTimeoutMs)
   assertNonNegativeInteger('maxRetries', maxRetries)
   assertPositiveInteger('retryDelayMs', retryDelayMs)
   assertNonNegativeInteger('failureCooldownMs', failureCooldownMs)
@@ -277,6 +359,9 @@ function readConfig(config: Config): ResolvedConfig {
     timeoutMs,
     softDeadlineMs,
     hardDeadlineMs,
+    publicDeadlineMs,
+    browserFallback,
+    browserFallbackTimeoutMs,
     maxRetries,
     retryDelayMs,
     failureCooldownMs,
@@ -288,14 +373,13 @@ function readConfig(config: Config): ResolvedConfig {
   }
 }
 
-/** Build one provider instance from the current config snapshot. */
-function buildProvider(ctx: Context, config: Config): PublicSearchProvider {
+/** Build one orchestrator instance from the current config snapshot. */
+function buildSearchProxy(ctx: Context, config: Config): SearchProxy {
   const values = readConfig(config)
-  return new PublicSearchProvider({
-    engines: createEngines(values.engines, values.userAgent, resolveBrowserScraper(ctx)),
+  const scraper = resolveBrowserScraper(ctx)
+  const common = {
     timeoutMs: values.timeoutMs,
     softDeadlineMs: values.softDeadlineMs,
-    hardDeadlineMs: values.hardDeadlineMs,
     maxRetries: values.maxRetries,
     retryDelayMs: values.retryDelayMs,
     failureCooldownMs: values.failureCooldownMs,
@@ -304,6 +388,25 @@ function buildProvider(ctx: Context, config: Config): PublicSearchProvider {
     relaxPositiveConstraints: values.relaxPositiveConstraints,
     maxConcurrentPerEngine: values.maxConcurrentPerEngine,
     snippetMaxChars: values.snippetMaxChars,
+  }
+  const publicLane = new PublicSearchProvider({
+    engines: createEngines(values.engines, values.userAgent, scraper),
+    ...common,
+    hardDeadlineMs: values.publicDeadlineMs,
+  })
+  const browserLane = new PublicSearchProvider({
+    engines: createEngines(values.engines, values.userAgent, scraper, { browserOnly: true }),
+    ...common,
+    hardDeadlineMs: values.browserFallbackTimeoutMs,
+  })
+  return new SearchProxy({
+    publicLane,
+    browserLane,
+    hardDeadlineMs: values.hardDeadlineMs,
+    publicDeadlineMs: values.publicDeadlineMs,
+    browserFallback: values.browserFallback,
+    browserFallbackTimeoutMs: values.browserFallbackTimeoutMs,
+    browserAvailable: () => hasPageScraper(mountedBrowser(ctx)),
   })
 }
 
@@ -328,14 +431,33 @@ function configureSettingsPresentation(ctx: Context): void {
   })
 }
 
-/** Register the credential-free public search provider with `ctx.web`. */
+/** Register the `search-proxy` service and the public search provider with `ctx.web`. */
 export function apply(ctx: Context, config: Config): void {
   configureSettingsPresentation(ctx)
-  let current = buildProvider(ctx, config)
-  const retiring = new Set<PublicSearchProvider>()
+  let current = buildSearchProxy(ctx, config)
+  const retiring = new Set<SearchProxy>()
+
+  const service: SearchProxyFace = {
+    id: PUBLIC_PROVIDER_ID,
+    get title() {
+      return current.title
+    },
+    get description() {
+      return current.description
+    },
+    available: () => current.available(),
+    search: (request, signal) => current.search(request, signal),
+    whenIdle: () => current.whenIdle(),
+    dispose: async () => {
+      const proxies = [current, ...retiring]
+      retiring.clear()
+      await Promise.allSettled(proxies.map(proxy => proxy.dispose()))
+    },
+  }
+  ctx.provide('search-proxy', service)
 
   // The registered descriptor delegates to the current instance so a live
-  // config edit can swap providers without unregistering the public id.
+  // config edit can swap orchestrators without unregistering the public id.
   ctx.web.registerSearchProvider({
     id: PUBLIC_PROVIDER_ID,
     title: current.title,
@@ -344,10 +466,20 @@ export function apply(ctx: Context, config: Config): void {
     search: (request, signal) => current.search(request, signal),
   })
 
+  // Fetch has its own provider map in ctx.web; the same id serves the browser
+  // fetch provider so a profile can select `public` for both web capabilities.
+  ctx.web.registerFetchProvider(new BrowserFetchProvider({
+    scrape: resolveFetchScraper(ctx),
+    timeoutMs: DEFAULT_FETCH_TIMEOUT_MS,
+    maxHtmlChars: MAX_FETCH_HTML_CHARS,
+  }))
+
+  registerUpdateRoute(ctx)
+
   ctx.on('loader/volatile-update', () => {
-    let next: PublicSearchProvider
+    let next: SearchProxy
     try {
-      next = buildProvider(ctx, config)
+      next = buildSearchProxy(ctx, config)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       ctx.logger.warn(`web-search-public: ignored invalid live configuration: ${message}`)
@@ -367,8 +499,8 @@ export function apply(ctx: Context, config: Config): void {
   // Unloading aborts in-flight searches and drains every instance (async
   // disposers are awaited by the loader) instead of abandoning requests.
   ctx.effect(() => async () => {
-    const providers = [current, ...retiring]
+    const proxies = [current, ...retiring]
     retiring.clear()
-    await Promise.allSettled(providers.map(provider => provider.dispose()))
-  }, 'web-search-public: drain in-flight searches')
+    await Promise.allSettled(proxies.map(proxy => proxy.dispose()))
+  }, 'search-proxy: drain in-flight searches')
 }

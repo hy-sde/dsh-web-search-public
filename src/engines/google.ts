@@ -53,7 +53,11 @@ export class GoogleEngine implements PublicEngine {
   readonly id: PublicEngineId = 'google'
   readonly querySyntax = GOOGLE_QUERY_SYNTAX
 
-  constructor(private readonly userAgent: string, private readonly scraper?: PageScraper) { }
+  constructor(
+    private readonly userAgent: string,
+    private readonly scraper?: PageScraper,
+    private readonly browserOnly = false,
+  ) { }
 
   async search(request: PublicSearchRequest, signal?: AbortSignal): Promise<WebSearchSource[]> {
     const count = Math.min(Math.max((request.maxResults ?? 9) + 1, 1), 20)
@@ -69,6 +73,7 @@ export class GoogleEngine implements PublicEngine {
     const page = await browserFetch(`${SEARCH_URL}?${params}`, {
       userAgent: this.userAgent,
       ...(signal !== undefined ? { signal } : {}),
+      ...(this.browserOnly ? { browserOnly: true } : {}),
       referer: GOOGLE_HOME_URL,
       headers: { cookie: CONSENT_COOKIE },
       ...(this.scraper !== undefined
