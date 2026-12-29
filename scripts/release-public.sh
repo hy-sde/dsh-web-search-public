@@ -76,5 +76,5 @@ if [[ "$answer" != "y" && "$answer" != "Y" ]]; then
   echo "publish cancelled"
   exit 1
 fi
-npm publish --access public --registry "$registry"
+npm publish --access public --registry "$registry" --tag latest
 echo "published $package_ref"
