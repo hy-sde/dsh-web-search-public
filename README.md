@@ -40,13 +40,13 @@ never pin a search to the tool budget.
 ## Prerequisites
 
 - Node.js 22.19 or newer with npm and pnpm on `PATH`;
-- DeepSeek Harness `0.3.0-rc.4` including the standard `dsh` CLI;
+- DeepSeek Harness `0.3.0-rc.4` or `0.4.0-alpha.1` including the standard `dsh` CLI;
 - no API keys.
 
 Install the Harness CLI and pnpm before continuing:
 
 ```bash
-npm install --global @deepseek-ai/dsh@0.3.0-rc.4 pnpm
+npm install --global @deepseek-ai/dsh@0.4.0-alpha.1 pnpm
 dsh --version
 ```
 
@@ -248,7 +248,10 @@ arbitrary URLs is decided by the profile's fetch provider and `tool-web` row.
   web seam caps it to the request's `maxResults` and sets `truncated` itself.
 - Queries are parsed once before retries. Classic operators — quoted phrases, negation, `OR`,
   `site:`, `inurl:`, `intitle:`, `intext:`, `filetype:`, `after:`/`before:`, and
-  `lang:` aliases — are canonicalized for each engine's supported syntax. Recognized BCP 47
+  `lang:` aliases — are canonicalized for each engine's supported syntax. A space-separated
+  directive value is adopted only when it fits the directive (a dotted hostname for `site:`
+  and a parseable date for `after:`/`before:`); prose such as `Retry after: 5 seconds` keeps
+  both words as search terms. Recognized BCP 47
   `lang:` values map to DuckDuckGo's `kl` locale codes. Boolean structure is preserved rather
   than rewritten: `OR` chains between same-field directives (`intitle:guide OR intitle:manual`)
   stay disjunctions in both the per-engine query strings and the local filter, and unsupported
@@ -391,7 +394,7 @@ same `WEB_PROVIDER_ERROR` with `public search engines are rate limited (…); re
 | Component | Supported contract |
 | --- | --- |
 | Node.js | 22.19 or newer |
-| DeepSeek Harness | `0.3.0-rc.4` (`@deepseek-ai/dsh-web ^0.3.0-rc.4`, `@deepseek-ai/cordis ~4.2.1`) |
+| DeepSeek Harness | `0.3.0-rc.4` or `0.4.0-alpha.1` (`@deepseek-ai/dsh-web` `^0.3.0-rc.4` / `^0.4.0-alpha.1`, `@deepseek-ai/cordis` `~4.2.1` / `~4.2.2-alpha.3`) |
 | Seam | `ctx.web` `WebSearchProvider` (no API key, no fetch provider) |
 
 The provider implements only `WebSearchProvider`; `@deepseek-ai/dsh-tool-web` owns the

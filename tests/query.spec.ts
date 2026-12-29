@@ -64,6 +64,24 @@ describe('public search query controls', () => {
     expect(parseSearchQuery('site: "docs.test"').sites).toEqual(['docs.test'])
   })
 
+  it('keeps prose as terms when a space-separated site value is not a hostname', () => {
+    const prose = parseSearchQuery('Agent host: tgrep keeps a 9 GB index per clone')
+    expect(prose.sites).toEqual([])
+    expect(prose.text).toBe('Agent host: tgrep keeps a 9 GB index per clone')
+    expect(prose.hasConstraints).toBe(false)
+
+    const dotted = parseSearchQuery('Remote host: unreachable. Check host: /etc/hosts.allow or host: "see foo.ts/bar for details"')
+    expect(dotted.sites).toEqual([])
+    expect(dotted.text).toBe('Remote host: unreachable. Check host: /etc/hosts.allow or host: "see foo.ts/bar for details"')
+    expect(dotted.hasConstraints).toBe(false)
+  })
+
+  it('keeps a non-date word after a space-separated date directive in the query', () => {
+    const parsed = parseSearchQuery('Retry after: 5 seconds')
+    expect(parsed.after).toBeUndefined()
+    expect(parsed.terms.map(term => term.text)).toEqual(['Retry', 'after:', '5', 'seconds'])
+  })
+
   it('identifies constraints an engine cannot enforce from result metadata', () => {
     const parsed = parseSearchQuery('agent -intext:deprecated after:2026-01-01')
 

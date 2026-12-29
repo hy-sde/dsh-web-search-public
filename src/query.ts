@@ -298,6 +298,16 @@ function normalizeSite(value: string): string {
   return site.replace(/[/.]+$/, '')
 }
 
+/** Dotted hostname with an optional port; labels start and end alphanumeric, unicode allowed for IDNs. */
+const HOSTNAME_PATTERN = /^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)+(?::\d+)?$/u
+
+/** A site value whose host part is a dotted hostname (`example.com`, `docs.k8s.io/path`), unlike prose or paths. */
+function looksLikeSite(value: string): boolean {
+  const site = normalizeSite(value)
+  const host = site.split(/[/?#]/)[0] ?? ''
+  return !/\s/.test(site) && HOSTNAME_PATTERN.test(host)
+}
+
 function isReservedToken(text: string): boolean {
   if (text === '(' || text === ')' || text === 'OR' || text === 'AND' || text === 'NOT'
     || text === '|' || text === '||' || text === '&&' || text === '!') return true
@@ -496,6 +506,15 @@ export function parseSearchQuery(raw: string): StructuredQuery {
         // (`site: -example.com` reads as "site: then exclude example.com");
         // adopting it verbatim would make the strict positive dim empty the result.
         if (next !== undefined && (next.quoted || (!isReservedToken(next.text) && !/^[-+]/.test(next.text)))) {
+          // In prose such as "Agent host: tgrep" or "Retry after: 5 seconds" the
+          // next word is not a value for the directive, so both words stay terms.
+          const fits = field === 'site'
+            ? looksLikeSite(next.text)
+            : ((field !== 'before' && field !== 'after') || parseDateValue(next.text) !== undefined)
+          if (!fits) {
+            pushTerm(token.text, false)
+            continue
+          }
           value = next.text.trim()
           index += 1
         }
