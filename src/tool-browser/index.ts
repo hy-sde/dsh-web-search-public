@@ -16,6 +16,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '../browser/index.ts'
 import { applyBrowserTool } from './browser.ts'
+import { installBrowserFirstPolicy } from './precedence.ts'
 import { buildBrowserPromptSection } from './prompt.ts'
 import type { BrowserPromptConfig } from './prompt.ts'
 
@@ -45,6 +46,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   applyBrowserTool(ctx, {
     ...config.maxAriaChars !== undefined ? { maxAriaChars: config.maxAriaChars } : {},
   })
+  installBrowserFirstPolicy(ctx)
   ctx.systemPrompt.section(buildBrowserPromptSection(config))
 }
 

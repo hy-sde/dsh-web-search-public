@@ -59,6 +59,29 @@ concurrent sessions never steer each other's tabs. This row is independent of `s
 browser-only tasks keep using `ctx.browser` and the `browser` tool even when search is
 disabled or failing.
 
+### Browser-first precedence over CUA
+
+While the `browser` tool is visible to the executing Agent, `tool-browser` ranks web pages
+above desktop computer-use automation:
+
+- The `browser:tools` prompt section tells the model to use `browser` instead of `cua` /
+  `cua_run_code` for web pages and browser windows, with `app: { relay: true }` for the user's
+  own Chrome tabs, and to keep `cua` for Safari/Firefox, native dialogs, browser chrome or
+  extension UI, and webviews inside non-browser apps.
+- A `tools/pre-execute` listener denies `cua` `getApp` requests whose model-supplied selector
+  names a Chromium-family browser (Chrome, Chromium, Edge, Brave, Arc, Opera, Vivaldi — by
+  application name, bundle id, or executable/bundle path) with structured error code
+  `BROWSER_TOOL_REQUIRED` before any consent prompt or launch.
+- A `tools/post-execute` listener blocks a successful `cua` `getApp` result whose resolved
+  bundle id or application name is a Chromium-family browser, withholding the application
+  handle with the same `BROWSER_TOOL_REQUIRED` error. This catches selectors the pre-check
+  cannot classify, such as a numeric process id; for those the CUA consent prompt and possible
+  launch have already happened when the result is blocked.
+
+Both listeners also see nested `cua.getApp` calls made inside `cua_run_code` programs, because
+those calls dispatch to `cua` through the tool pipeline. An Agent without the `browser` tool
+(for example after `tools.restrict` hides it) keeps full CUA access.
+
 ## Browser fetch for `web_fetch`
 
 The root `search-proxy` row registers `BrowserFetchProvider` under `ctx.web` fetch provider id
