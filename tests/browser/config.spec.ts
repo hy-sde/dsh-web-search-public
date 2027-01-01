@@ -5,6 +5,7 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import { mountFiber } from '../mount.ts'
 import { describe, expect, it } from 'vitest'
 import Browser, { readBrowserConfig, type Config } from '../../src/browser/index.ts'
 
@@ -73,7 +74,7 @@ describe('browser apply live configuration', () => {
       timeoutMs: volatile(() => 30_000),
     }
     const ctx = new Context()
-    const fiber = await ctx.plugin({ name: 'browser', apply: (pluginCtx) => Browser.apply(pluginCtx, config) })
+    const { fiber } = await mountFiber(ctx, { name: 'browser', apply: (pluginCtx) => Browser.apply(pluginCtx, config) })
     try {
       expect(ctx.browser.resolveKind({}).kind).toBe('launch')
       expect(ctx.browser.relayEndpoint()).toBe('http://127.0.0.1:9224')
@@ -101,7 +102,7 @@ describe('browser apply live configuration', () => {
       timeoutMs: volatile(() => 30_000),
     }
     const ctx = new Context()
-    const fiber = await ctx.plugin({ name: 'browser', apply: (pluginCtx) => Browser.apply(pluginCtx, config) })
+    const { fiber } = await mountFiber(ctx, { name: 'browser', apply: (pluginCtx) => Browser.apply(pluginCtx, config) })
     try {
       state.relayUrl = 'not-a-url'
       fiber.ctx.emit('loader/volatile-update', [['relayUrl']])

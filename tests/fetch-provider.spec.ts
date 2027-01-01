@@ -8,6 +8,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
+import { mountFiber } from './mount.ts'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import type {} from '@deepseek-ai/dsh-web'
 import * as publicPlugin from '../src/index.ts'
@@ -175,12 +176,12 @@ describe('plugin browser fetch registration', () => {
     }
 
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, {
+    await mountFiber(ctx, WebRuntime, {
       searchProvider: PUBLIC_PROVIDER_ID,
       fetchProvider: PUBLIC_FETCH_PROVIDER_ID,
     })
-    const browserFiber = await ctx.plugin(BrowserProbe)
-    const fiber = await ctx.plugin(publicPlugin, {
+    const { fiber: browserFiber } = await mountFiber(ctx, BrowserProbe)
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['duckduckgo'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
@@ -216,8 +217,8 @@ describe('plugin browser fetch registration', () => {
 
   it('fails clearly at call time when the browser row is not mounted', async () => {
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID, fetchProvider: PUBLIC_FETCH_PROVIDER_ID })
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID, fetchProvider: PUBLIC_FETCH_PROVIDER_ID })
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['duckduckgo'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,

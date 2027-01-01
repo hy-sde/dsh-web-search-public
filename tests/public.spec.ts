@@ -14,6 +14,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
+import { mountFiber } from './mount.ts'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import type { WebSearchRequest, WebSearchSource } from '@deepseek-ai/dsh-web'
@@ -1161,8 +1162,8 @@ describe('plugin boot', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const fiber = await ctx.plugin(publicPlugin, { softDeadlineMs: 500 })
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber } = await mountFiber(ctx, publicPlugin, { softDeadlineMs: 500 })
     const result = await ctx.web.search({ query: 'example', maxResults: 5 })
 
     expect(result.truncated).toBe(false)
@@ -1248,8 +1249,8 @@ describe('plugin boot', () => {
     }))
 
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const fiber = await ctx.plugin({
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber } = await mountFiber(ctx, {
       inject: publicPlugin.inject,
       apply: (pluginCtx) => { publicPlugin.apply(pluginCtx, config) },
     })
@@ -1288,9 +1289,9 @@ describe('plugin boot', () => {
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response('blocked', { status: 403 })))
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const browserFiber = await ctx.plugin(BrowserProbe)
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber: browserFiber } = await mountFiber(ctx, BrowserProbe)
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['google'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
@@ -1330,9 +1331,9 @@ describe('plugin boot', () => {
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response('blocked', { status: 403 })))
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const browserFiber = await ctx.plugin(BrowserProbe)
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber: browserFiber } = await mountFiber(ctx, BrowserProbe)
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: [id],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
@@ -1351,8 +1352,8 @@ describe('plugin boot', () => {
   it('lets the web seam report locally discarded results as truncated', async () => {
     vi.stubGlobal('fetch', routerFixture())
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['duckduckgo'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
@@ -1374,8 +1375,8 @@ describe('plugin boot', () => {
     process.env.DSH_WEB_SEARCH_PROVIDER = 'deepseek-official'
 
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const fiber = await ctx.plugin(publicPlugin, { softDeadlineMs: 500 })
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber } = await mountFiber(ctx, publicPlugin, { softDeadlineMs: 500 })
     const result = await ctx.web.search({ query: 'example', maxResults: 2 })
     expect(result.sources.length).toBeGreaterThan(0)
     // The public provider was selected, so Startpage was contacted.
@@ -1386,8 +1387,8 @@ describe('plugin boot', () => {
   it('plumbs relaxation and concurrency options through the plugin config', async () => {
     vi.stubGlobal('fetch', routerFixture())
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['duckduckgo'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
@@ -1408,8 +1409,8 @@ describe('plugin boot', () => {
     }
 
     const strictCtx = new Context()
-    await strictCtx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const strictFiber = await strictCtx.plugin(publicPlugin, {
+    await mountFiber(strictCtx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber: strictFiber } = await mountFiber(strictCtx, publicPlugin, {
       engines: ['duckduckgo'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
@@ -1431,8 +1432,8 @@ describe('plugin boot', () => {
   it('plumbs snippetMaxChars through the plugin config and rejects invalid values', async () => {
     vi.stubGlobal('fetch', routerFixture())
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['startpage'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
@@ -1465,14 +1466,14 @@ describe('plugin boot', () => {
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response('blocked', { status: 403 })))
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['google'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
       maxRetries: 0,
     })
-    const browserFiber = await ctx.plugin(BrowserProbe)
+    const { fiber: browserFiber } = await mountFiber(ctx, BrowserProbe)
     try {
       await expect(ctx.web.search({ query: 'example' })).resolves.toMatchObject({
         sources: [{ url: 'https://browser.test/late', title: 'Mounted Late' }],
@@ -1496,14 +1497,14 @@ describe('plugin boot', () => {
 
     vi.stubGlobal('fetch', vi.fn(async () => new Response('blocked', { status: 403 })))
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['google'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
       maxRetries: 0,
     })
-    const browserFiber = await ctx.plugin(InvalidBrowserProbe)
+    const { fiber: browserFiber } = await mountFiber(ctx, InvalidBrowserProbe)
     try {
       await expect(ctx.web.search({ query: 'example' })).rejects.toMatchObject({
         code: 'WEB_PROVIDER_ERROR',
@@ -1533,9 +1534,9 @@ describe('plugin boot', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('blocked', { status: 403 })))
     const mount = async () => {
       const ctx = new Context()
-      await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-      const browserFiber = await ctx.plugin(BrowserProbe)
-      const fiber = await ctx.plugin(publicPlugin, {
+      await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+      const { fiber: browserFiber } = await mountFiber(ctx, BrowserProbe)
+      const { fiber } = await mountFiber(ctx, publicPlugin, {
         engines: ['google'],
         softDeadlineMs: 50,
         hardDeadlineMs: 500,
@@ -1581,9 +1582,9 @@ describe('plugin boot', () => {
     }
 
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const browserFiber = await ctx.plugin(BrowserProbe)
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber: browserFiber } = await mountFiber(ctx, BrowserProbe)
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['google'],
       softDeadlineMs: 50,
       hardDeadlineMs: 1000,
@@ -1629,8 +1630,8 @@ describe('plugin boot', () => {
     }
 
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['google'],
       softDeadlineMs: 50,
       hardDeadlineMs: 2000,
@@ -1645,7 +1646,7 @@ describe('plugin boot', () => {
       // No browser service yet: the public lane fails with an invalid response
       // and arms both its engine breaker and the aggregate cooldown.
       await expect(ctx.web.search({ query: googlePage.query })).rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR' })
-      const browserFiber = await ctx.plugin(BrowserProbe)
+      const { fiber: browserFiber } = await mountFiber(ctx, BrowserProbe)
       try {
         // Second search fast-fails inside the public cooldown; the browser lane
         // has fresh health and returns results instead of surfacing the cooldown.
@@ -1680,9 +1681,9 @@ describe('plugin boot', () => {
     }
 
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const browserFiber = await ctx.plugin(BrowserProbe)
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber: browserFiber } = await mountFiber(ctx, BrowserProbe)
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['duckduckgo'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
@@ -1718,9 +1719,9 @@ describe('plugin boot', () => {
     }
 
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const browserFiber = await ctx.plugin(BrowserProbe)
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber: browserFiber } = await mountFiber(ctx, BrowserProbe)
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['google'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
@@ -1755,9 +1756,9 @@ describe('plugin boot', () => {
     }
 
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const browserFiber = await ctx.plugin(BrowserProbe)
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber: browserFiber } = await mountFiber(ctx, BrowserProbe)
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['google'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,
@@ -1780,8 +1781,8 @@ describe('plugin boot', () => {
     const googlePage = enginePages.find(page => page.id === 'google')!
     vi.stubGlobal('fetch', vi.fn(async () => new Response('blocked', { status: 403 })))
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
-    const fiber = await ctx.plugin(publicPlugin, {
+    await mountFiber(ctx, WebRuntime, { searchProvider: PUBLIC_PROVIDER_ID })
+    const { fiber } = await mountFiber(ctx, publicPlugin, {
       engines: ['google'],
       softDeadlineMs: 50,
       hardDeadlineMs: 500,

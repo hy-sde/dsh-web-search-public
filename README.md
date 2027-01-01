@@ -27,7 +27,7 @@ and merged here.
 | Identity | Value |
 | --- | --- |
 | Package | `@hy-sde-org/dsh-web-search-public` |
-| Version | `0.4.1-alpha.1.1` (tracks DSH `0.4.1-alpha.1`; trailing `.N` is the plugin revision) |
+| Version | `0.4.1-alpha.2.1` (tracks DSH `0.4.1-alpha.2`; trailing `.N` is the plugin revision) |
 | Plugin rows | `search-proxy`, `browser`, `tool-browser` |
 | Search service / plugin id | `search-proxy` |
 | Search provider id / title | `public` / `Public web search` |
@@ -35,7 +35,7 @@ and merged here.
 | Engines (fanned out) | `startpage`, `duckduckgo`, `ecosia`, `google`, `mojeek` |
 
 Package versions follow the DeepSeek Harness release they target and append a plugin revision
-suffix: `0.4.1-alpha.1.1` is the first plugin revision for DSH `0.4.1-alpha.1`.
+suffix: `0.4.1-alpha.2.1` is the first plugin revision for DSH `0.4.1-alpha.2`.
 
 > **Based on [oh-my-pi](https://github.com/can1357/oh-my-pi)** — the credential-free engine
 > scrapers are ported from oh-my-pi’s `web/search/providers`, and the provider is a faithful
@@ -56,13 +56,13 @@ never pin a search to the tool budget.
 ## Prerequisites
 
 - Node.js 22.19 or newer with npm and pnpm on `PATH`;
-- DeepSeek Harness `0.3.0-rc.4`, `0.4.0-alpha.1`, or `0.4.1-alpha.1` including the standard `dsh` CLI;
+- DeepSeek Harness `0.3.0-rc.4`, `0.4.0-alpha.1`, `0.4.1-alpha.1`, or `0.4.1-alpha.2` including the standard `dsh` CLI;
 - no API keys.
 
 Install the Harness CLI and pnpm before continuing:
 
 ```bash
-npm install --global @deepseek-ai/dsh@0.4.1-alpha.1 pnpm
+npm install --global @deepseek-ai/dsh@0.4.1-alpha.2 pnpm
 dsh --version
 ```
 
@@ -112,8 +112,9 @@ Installing and enabling the bundle only **registers** the provider under id `pub
 change `web.searchProvider`. The web seam selects by `web.searchProvider`:
 
 - With `searchProvider` unset, **Automatic** selection prefers the built-in DeepSeek providers:
-  `deepseek-official` (DeepSeek server-side search) on `deepseek-official` and `deepseek-account`
-  routes, and `deepseek-search-api` (DeepSeek Search API) on every other route.
+  `deepseek-search-api` (DeepSeek Search API) on every route in DSH `0.4.1-alpha.2`, and in older
+  harnesses `deepseek-official` (DeepSeek server-side search) on `deepseek-official` and
+  `deepseek-account` routes with `deepseek-search-api` on every other route.
 - This plugin is auto-selected only when it is the sole usable search provider. When several
   providers are usable and none is preferred, the seam raises `WEB_PROVIDER_AMBIGUOUS` instead of
   falling back.
@@ -274,9 +275,10 @@ The patch does not rewrite the `web` row. Existing `searchProvider` and `fetchPr
 choices remain intact; the bundle registers provider id `public` with title **Public web
 search** and the picker description shown in [Verify the install and selection](#verify-the-install-and-selection).
 Leaving `web.searchProvider` unset does not select this plugin while built-in DeepSeek providers
-are usable: Automatic prefers `deepseek-official` on DeepSeek model routes and
-`deepseek-search-api` on other routes, or raises `WEB_PROVIDER_AMBIGUOUS` when several providers
-are usable. Pin the provider as described in [Pin the search provider](#pin-the-search-provider).
+are usable: Automatic prefers `deepseek-search-api` on every route in DSH `0.4.1-alpha.2`
+(`deepseek-official` on DeepSeek model routes and `deepseek-search-api` elsewhere in older
+harnesses), or raises `WEB_PROVIDER_AMBIGUOUS` when several providers are usable. Pin the
+provider as described in [Pin the search provider](#pin-the-search-provider).
 
 The keyed DeepSeek route (`web-search-deepseek`, provider id `deepseek-official`) is not
 disabled. Deployments that prefer it keep `web.searchProvider: deepseek-official` (or leave
@@ -525,7 +527,7 @@ same `WEB_PROVIDER_ERROR` with `public search engines are rate limited (…); re
 | Component | Supported contract |
 | --- | --- |
 | Node.js | 22.19 or newer |
-| DeepSeek Harness | `0.3.0-rc.4`, `0.4.0-alpha.1`, or `0.4.1-alpha.1` (`@deepseek-ai/dsh-web` `^0.3.0-rc.4` / `^0.4.0-alpha.1` / `^0.4.1-alpha.1`, `@deepseek-ai/cordis` `~4.2.1` / `~4.2.2-alpha.3` / `~4.3.1-alpha.1`) |
+| DeepSeek Harness | `0.3.0-rc.4`, `0.4.0-alpha.1`, `0.4.1-alpha.1`, or `0.4.1-alpha.2` (`@deepseek-ai/dsh-web` `^0.3.0-rc.4` / `^0.4.0-alpha.1` / `^0.4.1-alpha.1` / `^0.4.1-alpha.2`, `@deepseek-ai/cordis` `~4.2.1` / `~4.2.2-alpha.3` / `~4.3.1-alpha.1` / `~4.3.1-alpha.3`) |
 | Seam | `ctx.web` `WebSearchProvider` + `WebFetchProvider` (browser-backed, no API key), `ctx.browser` service, `browser` tool |
 | Browser deps | `playwright-core` (bundled), optional `patchright` peer (`>=1.49.0`) |
 
@@ -534,7 +536,11 @@ The `search-proxy` plugin registers provider id `public` with `ctx.web` and expo
 The published `dsh-tool-web@0.3.0-rc.4` forwards query and result count but does not forward
 `recency` or render `WebSearchResult.notices`. Programmatic `ctx.web` callers still receive
 both fields. Harness builds whose tool supports these fields expose them to the model without
-a plugin change.
+a plugin change. DSH `0.4.1-alpha.2` adds image search (`ctx.web.searchImages` and the
+`web_search` `type: "image"` / `image` arguments); provider `public` implements text search
+and fetch only, so an image search selected against it fails with
+`WEB_IMAGE_SEARCH_UNSUPPORTED` — select a provider with image search (such as
+`deepseek-search-api`) for that capability.
 
 ## Development
 
