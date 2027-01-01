@@ -55,6 +55,7 @@ const CHROMIUM_BUNDLE_IDS: Record<string, true> = {
   'com.operasoftware.operagx': true,
   'com.vivaldi.vivaldi': true,
   'com.vivaldi.vivaldi.snapshot': true,
+  'net.imput.helium': true,
 }
 
 /** Application display names of Chromium-family browsers, lowercased. */
@@ -84,6 +85,7 @@ const CHROMIUM_APP_NAMES: Record<string, true> = {
   'opera developer': true,
   'vivaldi': true,
   'vivaldi snapshot': true,
+  'helium': true,
 }
 
 /** Browser executable basenames that are not also application display names, lowercased. */
